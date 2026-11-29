@@ -202,7 +202,7 @@ class DeviceTokens:
     users file, which no server writes:
 
         {"tokens": [{"id": "<8 hex>", "user": "alex", "device": "laptop",
-                     "services": ["xrnloops", "xrnrule"], "sha256": "<SHA-256 of the secret, hex>",
+                     "services": ["xrnloop", "xrnrule"], "sha256": "<SHA-256 of the secret, hex>",
                      "created": <unix seconds>}]}
 
     Only the secret's SHA-256 is kept, so a copy of the file signs no one in; the secret is 32
