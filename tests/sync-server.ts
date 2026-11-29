@@ -46,7 +46,7 @@ export async function startSyncServer(): Promise<SyncServer> {
   const entry = (token: string, services: string[], device: string): Record<string, unknown> => ({
     id: token.split('_')[1], user: USER, device, services, sha256: createHash('sha256').update(secretOf(token)).digest('hex'), created: 1764115200
   })
-  writeFileSync(join(dir, 'device-tokens.json'), JSON.stringify({ tokens: [entry(TOKEN, ['xrnmail'], 'laptop'), entry(OTHER_TOKEN, ['xrnloops'], 'phone')] }), { mode: 0o600 })
+  writeFileSync(join(dir, 'device-tokens.json'), JSON.stringify({ tokens: [entry(TOKEN, ['xrnmail'], 'laptop'), entry(OTHER_TOKEN, ['xrnloop'], 'phone')] }), { mode: 0o600 })
   const port = await freePort()
   const child = spawn('python3', [SERVER, '--port', String(port), '--data', join(dir, 'data'), '--users', users], { stdio: ['ignore', 'ignore', 'pipe'] })
   let log = ''
