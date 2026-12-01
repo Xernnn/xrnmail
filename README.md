@@ -482,7 +482,7 @@ Done differently:
 - It's used every day with Gmail. Outlook, Yahoo, iCloud and the rest have been tried only against
   the tests' fake servers, so expect surprises from real ones, Outlook's sign-in most of all.
 - No translation, or written summaries of what mail says, and nothing is built for Windows or
-  macOS or for phones.
+  macOS. The phone has an app of its own, xrnmail-android, which isn't public yet.
 - The Assistant reads machine-readable facts first, then strict patterns in English and Vietnamese. It
   will miss things: a wrong entry is worse than a missing one.
 - Older mail (past the 90 days, or up to three years, that Settings keep) is found only by searching:
@@ -504,12 +504,14 @@ src/shared/     what both sides use: types, keys, sidebar order, quoting, darken
 tests/          unit tests (Vitest), with a fake Gmail (IMAP) and SMTP server
 e2e/            UI tests (Playwright) that drive the built app against those fake servers
 server/         xrnmail-sync, the small service that keeps settings and snoozes in step with
-                xrnmail on a phone (Python, standard library and bcrypt; deploy.sh installs it)
+                xrnmail on a phone and hands the phone app its updates (Python, standard library
+                and bcrypt; deploy.sh installs it)
 ```
 
 `server/xrnmail-sync.py` is for keeping a phone and this laptop in step: the settings both follow,
 and each thread's snooze, reminder and pin. It never sees mail, address books or passwords, only
-what the person chose, under one login, on a server of the person's own. Settings › Phone signs the
+what the person chose, under one login, on a server of the person's own. It also serves the phone
+app's releases (`/update/`), which the phone checks for itself. Settings › Phone signs the
 laptop in, with the sync password or a device login made for it;
 [docs/design.md](docs/design.md#shared-with-the-phone) says what's shared and how two changes meet.
 
@@ -561,7 +563,7 @@ E2E_HEADLESS=1 npm run test:e2e    # builds, then drives the app, including a ho
 python3 -m unittest server/test_xrnmail_sync.py server/test_deploy.py   # the sync service (needs bcrypt)
 ```
 
-About 715 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
+About 720 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
 against the fake Gmail, with links and file opens recorded rather than opened and no lookups on the
 network. `E2E_HEADLESS=1` keeps their windows off the desktop; without it a tiling window manager
 makes them too narrow for three panes. CI (`.github/workflows/ci.yml`) runs the type check, the unit
