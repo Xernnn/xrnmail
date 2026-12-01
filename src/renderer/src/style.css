@@ -734,7 +734,11 @@ body:has(.reply-bar) .toast { bottom: 96px; }
 .keys dd { margin: 0; color: var(--muted); }
 kbd { padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-2); font: inherit; font-size: 12px; }
 
-.identity { display: grid; gap: 10px; }
+.identity { display: grid; gap: 10px; scroll-margin-top: 8px; }
+.settings .account-link { padding: 6px 8px; margin: 0 -8px; border-radius: 8px; color: var(--text); font-size: 14px; }
+.settings .account-link:hover { background: var(--hover); }
+.settings .account-link svg { flex: none; color: var(--muted); }
+.outside-all { flex: none; color: var(--muted); vertical-align: -2px; }
 
 /* Writing */
 

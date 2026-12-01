@@ -119,5 +119,6 @@ export function profile(value: unknown): ProfilePatch {
     patch.later = Object.fromEntries(Object.entries(later).filter(([key]) => key in DEFAULT_LATER).map(([key, value]) => [key, number(value)])) as Partial<LaterTimes>
   }
   if (Array.isArray(p['imagesFrom'])) patch.imagesFrom = p['imagesFrom'].map((a) => text(a, 320))
+  if (p['hiddenFromAllInboxes'] !== undefined) patch.hiddenFromAllInboxes = texts(p['hiddenFromAllInboxes'], 200, 320)
   return patch
 }

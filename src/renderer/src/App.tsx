@@ -4,7 +4,7 @@ import {
   SlidersHorizontal, Tag, Trash2, Undo2, X
 } from 'lucide-react'
 import {
-  IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type Rsvp, type Settings, type Subscription,
+  allInboxesUnread, IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type Rsvp, type Settings, type Subscription,
   type SummarySettings, type SwipeAction, type ThreadRef, type ThreadRow
 } from '@shared/types'
 import { Composer } from './Composer'
@@ -225,7 +225,7 @@ export function App(): ReactNode {
   setClock24(profile?.clock24 ?? true) // before anything below writes a time
   setLaterTimes(profile?.later)
 
-  const unread = (accounts ?? []).reduce((sum, a) => sum + a.unread, 0)
+  const unread = allInboxesUnread(accounts ?? [])
   const soloTitle = SOLO?.kind === 'thread' ? messages[0]?.subject || 'xrnmail' : SOLO ? composing?.subject || 'New message' : null
   useEffect(() => {
     document.title = soloTitle ?? (unread > 0 ? `(${unread}) xrnmail` : 'xrnmail')

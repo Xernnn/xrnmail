@@ -26,6 +26,13 @@ describe('merging the shared settings', () => {
     expect(settingsOf(merge(doc('{"muted": []}'), doc('{"muted": ["Ada@X.example"]}'), doc('{"muted": ["ada@x.example"]}')))['muted']).toHaveLength(1)
   })
 
+  it('merges the accounts kept out of All Inboxes as a set: one kept out on each device, and one let back in, all stand', () => {
+    const base = doc('{"hiddenFromAllInboxes": ["old@example.com"]}')
+    const local = doc('{"hiddenFromAllInboxes": ["old@example.com", "work@example.com"]}')
+    const remote = doc('{"hiddenFromAllInboxes": ["news@example.org"]}')
+    expect(settingsOf(merge(base, local, remote))['hiddenFromAllInboxes']).toEqual(['work@example.com', 'news@example.org'])
+  })
+
   it('merges identities by account, their aliases as sets', () => {
     const base = doc('{"identities": {"alex@example.com": {"name": "Alex", "aliases": ["a@example.com"], "color": "#111111"}}}')
     const local = doc('{"identities": {"alex@example.com": {"name": "Alex K", "aliases": ["a@example.com", "b@example.com"], "color": "#111111"}}}')

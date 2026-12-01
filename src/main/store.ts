@@ -846,7 +846,9 @@ export class Store {
     return { people: [...people.values()], file: files[0]?.name ?? null, files: files.length, cards: files.slice(0, ROW_CARDS).map((f) => f.name) }
   }
 
-  list(query: ListQuery, now: number, limit = 200): ThreadRow[] {
+  /** [outside] are accounts kept out of the lists that are the inbox across accounts (All Inboxes,
+   *  Unread and Today, when no account is named); every other list has them, search too. */
+  list(query: ListQuery, now: number, limit = 200, outside: readonly string[] = []): ThreadRow[] {
     if (query.kind === 'label') {
       return this.threadRows(
         `account = ? AND EXISTS (SELECT 1 FROM json_each(labels) WHERE json_each.value = ?)`,
@@ -871,8 +873,9 @@ export class Store {
       // One sender's page: every thread they have mail in, wherever it is but Trash and Spam.
       return this.threadRows('account = ? AND lower(from_address) = ?', [query.account, query.address.toLowerCase()], now, limit)
     }
-    const scope = query.account ? ['account = ?'] : []
-    const params = query.account ? [query.account] : []
+    const across = !query.account && (query.kind === 'inbox' || query.kind === 'unread' || query.kind === 'today') ? outside : []
+    const scope = query.account ? ['account = ?'] : across.length > 0 ? [`account NOT IN (${across.map(() => '?').join(', ')})`] : []
+    const params: SQLInputValue[] = query.account ? [query.account] : [...across]
     const by = (clause: string): string => [clause, ...scope].join(' AND ')
     const away = 's.until > ? AND s.at >= t.latest'
     // Asked only while a reminder has brought one back, so the inbox's own query is as it always was.
@@ -1584,12 +1587,12 @@ export class Store {
 
   /** Who sent each message a delivery brought in (after, upto], one entry a message, whether it
    *  came with a Summary, and whether it's in Focused. */
-  landedFrom(after: number, upto: number): { from: string; name: string; summary: boolean; focused: boolean; quiet: boolean }[] {
+  landedFrom(after: number, upto: number): { account: string; from: string; name: string; summary: boolean; focused: boolean; quiet: boolean }[] {
     return this.all(
-      'SELECT from_address, from_name, summary, focus, by_rule FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0',
+      'SELECT account, from_address, from_name, summary, focus, by_rule FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0',
       after, upto
     ).map((r) => ({
-      from: String(r['from_address']), name: String(r['from_name']), summary: Number(r['summary']) > 0, focused: Number(r['focus']) > 0,
+      account: String(r['account']), from: String(r['from_address']), name: String(r['from_name']), summary: Number(r['summary']) > 0, focused: Number(r['focus']) > 0,
       quiet: (Number(r['by_rule']) & RULE_QUIET) > 0
     }))
   }
