@@ -21,7 +21,7 @@ export const SHARED_FIELDS = [
   'batch', 'summary', 'identities', 'signatures', 'signatureFor', 'templates', 'blocked', 'muted', 'unsubscribed',
   'imagesFrom', 'undoSeconds', 'undoActionSeconds', 'defaultReply', 'quoteReplies', 'darkMail', 'images', 'readAfter',
   'threadOrder', 'afterRemove', 'later', 'swipes', 'swipeLeft', 'swipeLeftLong', 'swipeRight', 'swipeRightLong',
-  'clock24', 'faces'
+  'clock24', 'faces', 'hiddenFromAllInboxes'
 ] as const
 export type SharedField = (typeof SHARED_FIELDS)[number]
 
@@ -29,7 +29,7 @@ export type SharedField = (typeof SHARED_FIELDS)[number]
 export const IDENTITY_FIELDS = ['name', 'aliases', 'color'] as const
 
 /** Fields of `settings` that are lists of addresses or @domains, merged as sets. */
-const ADDRESS_LISTS = new Set(['blocked', 'muted', 'unsubscribed', 'imagesFrom'])
+const ADDRESS_LISTS = new Set(['blocked', 'muted', 'unsubscribed', 'imagesFrom', 'hiddenFromAllInboxes'])
 
 export const isObject = (value: Json | undefined): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value)
 

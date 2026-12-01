@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import {
-  BellRing, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Clock, DollarSign, FileText, Flag, Folder, GripHorizontal, History, ListChecks, Mail, Mails, Newspaper, OctagonAlert,
+  BellRing, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Clock, DollarSign, EyeOff, FileText, Flag, Folder, GripHorizontal, History, ListChecks, Mail, Mails, Newspaper, OctagonAlert,
   Paperclip, Pencil, Pin, Plane, RotateCw, Send, Settings as Gear, Tag, Ticket, Trash2, Truck, type LucideIcon
 } from 'lucide-react'
 import { arranged, arrangedLabels, cleanSidebar, moved, movedLabel, shownLabel, siblingsOf, SIDEBAR_GROUPS, type SidebarChoice, type SidebarEntry } from '@shared/sidebar'
-import type { AccountView, AssistantSection, Draft, ListQuery, Overview, ThreadRef } from '@shared/types'
+import { allInboxesUnread, type AccountView, type AssistantSection, type Draft, type ListQuery, type Overview, type ThreadRef } from '@shared/types'
 import { ago, mailbox } from './format'
 import { useFace } from './pictures'
 
@@ -17,6 +17,11 @@ export const THREADS = 'application/x-xrnmail-threads'
 
 const BIGGEST_COUNT = 99
 const showCount = (count: number): string => (count > BIGGEST_COUNT ? `${BIGGEST_COUNT}+` : String(count))
+
+/** Beside an account kept out of All Inboxes, here and in Settings: a glyph, no words. */
+export function OutsideAll(props: { account: AccountView }): ReactNode {
+  return props.account.inAllInboxes ? null : <EyeOff className="outside-all" size={13} strokeWidth={2.2} role="img" aria-label="Not in All Inboxes" />
+}
 
 /** In the order the sidebar lists them. */
 export const ASSISTANT: [AssistantSection, string, LucideIcon][] = [
@@ -168,7 +173,7 @@ export function Sidebar(props: {
     return target.kind === 'subscriptions' ? view.kind === 'subscriptions' || view.kind === 'from' : sameView(view, target)
   }
 
-  const item = (label: string, target: View, options: { icon?: LucideIcon; count?: number; extra?: string; lead?: ReactNode } = {}): ReactNode => {
+  const item = (label: string, target: View, options: { icon?: LucideIcon; count?: number; extra?: string; lead?: ReactNode; mark?: ReactNode } = {}): ReactNode => {
     const Icon = options.icon
     const count = options.count ?? 0
     return (
@@ -182,13 +187,14 @@ export function Sidebar(props: {
         {options.lead}
         {Icon && <Icon className="nav-icon" size={16} aria-hidden="true" />}
         <span className="grow">{label}</span>
+        {options.mark}
         {count > 0 && <span className="nav-count">{showCount(count)}</span>}
       </button>
     )
   }
 
   const syncing = accounts.some((a) => a.syncing)
-  const unread = accounts.reduce((sum, a) => sum + a.unread, 0)
+  const unread = allInboxesUnread(accounts)
   const lastSync = Math.max(0, ...accounts.map((a) => a.syncedAt ?? 0))
 
   /** What belongs to one account alone: its own folders when there are several accounts, and its labels. */
@@ -223,7 +229,7 @@ export function Sidebar(props: {
       <div className="nav-account" key={a.id}>
         {many ? (
           <div className="nav-account-row">
-            {item(a.email, { kind: 'inbox', account: a.email }, { extra: 'account', count: a.unread, lead: face })}
+            {item(a.email, { kind: 'inbox', account: a.email }, { extra: 'account', count: a.unread, lead: face, mark: <OutsideAll account={a} /> })}
             <button className="nav-fold" aria-expanded={open} aria-label={`Folders of ${a.email}`} onClick={() => toggle(id)}>{arrow}</button>
           </div>
         ) : (

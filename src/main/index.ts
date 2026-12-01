@@ -10,7 +10,7 @@ import type {
 } from '@shared/types'
 import { cleanRule } from '@shared/rules'
 import { soloKey, soloQuery, type Solo } from '@shared/solo'
-import { SENDER_LISTS } from '@shared/types'
+import { allInboxesUnread, SENDER_LISTS } from '@shared/types'
 import { batchSettings, number, profile, summarySettings, text, texts } from './checks'
 import { parseMailto } from './compose'
 import { addContextMenu, appMenu, AppTray, notify, notifySummary, ownCommand, resourceFile, setStartAtLogin, setUpSpelling, startedHidden } from './desktop'
@@ -83,7 +83,7 @@ function tellPage(): void {
   changeTimer = setTimeout(() => {
     changeTimer = null
     for (const shown of [window, ...solos.values()]) if (shown && !shown.isDestroyed()) shown.webContents.send('changed')
-    const unread = (mail?.accounts() ?? []).reduce((sum, account) => sum + account.unread, 0)
+    const unread = allInboxesUnread(mail?.accounts() ?? [])
     tray?.show(unread)
     app.setBadgeCount(unread)
   }, 150)

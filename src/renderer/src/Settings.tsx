@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
 import {
-  AtSign, Ban, Bell, Clock, Info, Keyboard, LayoutTemplate, ListFilter, MousePointerClick, Newspaper, Palette, Signature, SlidersHorizontal, Smartphone
+  AtSign, Ban, Bell, ChevronRight, Clock, Info, Keyboard, LayoutTemplate, ListFilter, MousePointerClick, Newspaper, Palette, Signature, SlidersHorizontal, Smartphone
 } from 'lucide-react'
 import {
   INLINE_PICTURES, QUICK_SLOTS, type AccountView, type Identity, type ProfilePatch, type QuickAction, type SenderList, type Settings, type ShareView, type Signature as SignatureKept,
@@ -17,7 +17,7 @@ import {
 import { forgetFaces } from './pictures'
 import { Rules } from './Rules'
 import { AddAccount } from './Setup'
-import { AccountFace } from './Sidebar'
+import { AccountFace, OutsideAll } from './Sidebar'
 import { SummarySchedule } from './Summary'
 import icon from './icon.svg'
 import hubTile from './apps/xrnhub.svg'
@@ -47,7 +47,7 @@ const TABS: [Tab, string, TabIcon][] = [
 const TAB_WORDS: Record<Tab, string> = {
   general: 'focused other inbox layout archived deleted next previous back list undo how long seconds move send default reply all quote original include mark read seen thread conversation order oldest newest first snooze send later today evening tomorrow weekend next week pictures images faces photos logos gravatar tray background start login mail links mailto default',
   notifications: 'new mail tell account focused other only mute muted senders unmute quiet sound chime',
-  accounts: 'add remove service name alias sends as colour color keep laptop days photo picture avatar gravatar face',
+  accounts: 'add remove service name alias sends as colour color keep laptop days photo picture avatar gravatar face all inboxes unified hide hidden notifications',
   appearance: 'theme look dark light darken mail colours colors white page icons sidebar edit menu entries order hide show preview lines attachment cards files important importance markers gmail clock 24-hour time',
   actions: 'quick actions hover pointer swipe left right short long archive flag delete read snooze',
   shortcuts: 'keys keyboard set edison gmail apple mail outlook inbox change press reset',
@@ -407,7 +407,7 @@ function General(props: { settings: Settings; save: Save }): ReactNode {
   )
 }
 
-function Notifications(props: { accounts: AccountView[]; ids: Identities; settings: Settings; save: Save; senders: Senders }): ReactNode {
+function Notifications(props: { accounts: AccountView[]; ids: Identities; settings: Settings; save: Save; senders: Senders; openAccount(email: string): void }): ReactNode {
   const { ids, settings, save } = props
   const { muted } = settings
   const [adding, setAdding] = useState('')
@@ -422,7 +422,12 @@ function Notifications(props: { accounts: AccountView[]; ids: Identities; settin
       <section>
         <h3>New mail</h3>
         {props.accounts.map((a) => (
-          <Check key={a.id} label={`Tell me about new mail in ${a.email}`} on={ids.who(a.email).notify} set={(notify) => ids.set(a.email, { notify })} />
+          <button key={a.id} type="button" className="line account-link" onClick={() => props.openAccount(a.email)}>
+            <AccountFace account={a} size={22} />
+            <span className="grow">{a.email}</span>
+            <span className="muted">{ids.who(a.email).notify ? 'On' : 'Off'}</span>
+            <ChevronRight size={15} aria-hidden="true" />
+          </button>
         ))}
         {settings.focused && (
           <Check label="Only mail in Focused" on={settings.notifyFocusedOnly} set={(notifyFocusedOnly) => save({ notifyFocusedOnly })} />
@@ -447,8 +452,18 @@ function Notifications(props: { accounts: AccountView[]; ids: Identities; settin
   )
 }
 
-function Accounts(props: { accounts: AccountView[]; settings: Settings; ids: Identities; saveKeep(days: number): void; ask: Ask }): ReactNode {
+function Accounts(props: {
+  accounts: AccountView[]; settings: Settings; ids: Identities; saveKeep(days: number): void; ask: Ask
+  /** In All Inboxes, or kept out of it. */
+  inAll(email: string, on: boolean): void
+  /** The account whose own part to show first: Notifications opened it, a new one each time. */
+  focus: { email: string } | null
+}): ReactNode {
   const { accounts, settings, saveKeep, ask, ids } = props
+  const sections = useRef(new Map<string, HTMLElement>())
+  useEffect(() => {
+    if (props.focus) sections.current.get(props.focus.email)?.scrollIntoView({ block: 'start' })
+  }, [props.focus])
   const [adding, setAdding] = useState(false)
   /** The account whose password is being entered again, and what's typed; for an Outlook account,
    *  the code to enter on Microsoft's page instead. */
@@ -503,7 +518,7 @@ function Accounts(props: { accounts: AccountView[]; settings: Settings; ids: Ide
         {accounts.map((a) => (
           <div className="line" key={a.id}>
             <AccountFace account={a} size={28} />
-            <span className="grow">{a.email} <span className="muted">{a.providerName}</span></span>
+            <span className="grow">{a.email} <OutsideAll account={a} /> <span className="muted">{a.providerName}</span></span>
             <button className="quiet" aria-label={`Sign in to ${a.email} again`} disabled={again?.busy === true}
               onClick={() => (a.provider === 'outlook' ? void signInWithMicrosoft(a.email) : setAgain({ email: a.email, secret: '', busy: false }))}>
               Sign in again
@@ -532,7 +547,7 @@ function Accounts(props: { accounts: AccountView[]; settings: Settings; ids: Ide
         {adding ? <AddAccount done={() => setAdding(false)} /> : <button className="quiet" onClick={() => setAdding(true)}>Add account</button>}
       </section>
       {accounts.map((a) => (
-        <section key={a.id} className="identity">
+        <section key={a.id} className="identity" aria-label={a.email} ref={(at) => { if (at) sections.current.set(a.email, at); else sections.current.delete(a.email) }}>
           <h3>{a.email}</h3>
           <label>
             Your name
@@ -549,6 +564,8 @@ function Accounts(props: { accounts: AccountView[]; settings: Settings; ids: Ide
             <input type="color" aria-label={`Colour for ${a.email}`} value={ids.who(a.email).color || a.color}
               onChange={(e) => ids.set(a.email, { color: e.target.value })} />
           </label>
+          {accounts.length > 1 && <Check label="In All Inboxes" on={!settings.hiddenFromAllInboxes.includes(a.email.toLowerCase())} set={(on) => props.inAll(a.email, on)} />}
+          <Check label="Notifications" on={ids.who(a.email).notify} set={(notify) => ids.set(a.email, { notify })} />
         </section>
       ))}
       <section>
@@ -917,6 +934,8 @@ function Pages(props: {
   change: Change
   editMenu?: () => void
   version: number
+  openAccount(email: string): void
+  focus: { email: string } | null
 }): ReactNode {
   const { page, accounts, settings, change } = props
   const save: Save = (patch) => change(() => ({ profile: patch }))
@@ -925,8 +944,13 @@ function Pages(props: {
   return (
     <div className="settings-page">
       {page === 'general' && <General settings={settings} save={save} />}
-      {page === 'notifications' && <Notifications accounts={accounts} ids={ids} settings={settings} save={save} senders={senders} />}
-      {page === 'accounts' && <Accounts accounts={accounts} settings={settings} ids={ids} ask={props.ask} saveKeep={(days) => change(() => ({ backfill: days }))} />}
+      {page === 'notifications' && <Notifications accounts={accounts} ids={ids} settings={settings} save={save} senders={senders} openAccount={props.openAccount} />}
+      {page === 'accounts' && <Accounts accounts={accounts} settings={settings} ids={ids} ask={props.ask} saveKeep={(days) => change(() => ({ backfill: days }))}
+        inAll={(email, on) => change((now) => {
+          const who = email.toLowerCase()
+          const rest = now.hiddenFromAllInboxes.filter((kept) => kept !== who)
+          return { profile: { hiddenFromAllInboxes: on ? rest : [...rest, who] } }
+        })} focus={props.focus} />}
       {page === 'appearance' && <Appearance settings={settings} save={save} editMenu={props.editMenu} />}
       {page === 'actions' && <Actions settings={settings} save={save} change={change} />}
       {page === 'shortcuts' && <Shortcuts set={settings.keys} changes={settings.keyChanges[settings.keys] ?? {}} change={change} />}
@@ -953,6 +977,8 @@ export function SettingsDialog(props: {
   const [tab, setTab] = useState<Tab>(props.tab)
   const [search, setSearch] = useState('')
   const [failure, setFailure] = useState('')
+  /** The account Notifications sent the page to, for Accounts to show. */
+  const [focus, setFocus] = useState<{ email: string } | null>(null)
   // Shown at once, and saved one after another in the order they were made.
   const [keeper] = useState(() => new SettingsKeeper({
     read: () => window.mail.settings(),
@@ -999,7 +1025,10 @@ export function SettingsDialog(props: {
           <button className="quiet" onClick={props.close}>Done</button>
         </header>
         {failure && <p className="error settings-failure" role="alert">{failure}</p>}
-        {settings && <Pages page={page} accounts={props.accounts} settings={settings} ask={props.ask} change={change} editMenu={props.editMenu} version={props.version} />}
+        {settings && (
+          <Pages page={page} accounts={props.accounts} settings={settings} ask={props.ask} change={change} editMenu={props.editMenu} version={props.version}
+            focus={focus} openAccount={(email) => { setSearch(''); setTab('accounts'); setFocus({ email }) }} />
+        )}
       </div>
     </dialog>
   )

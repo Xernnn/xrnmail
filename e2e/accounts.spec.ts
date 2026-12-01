@@ -182,6 +182,58 @@ test('All Inboxes is every inbox, whole: Focused and Other are each account\'s o
   await expect(tabs).toBeVisible()
 })
 
+test('an account kept out of All Inboxes keeps its own inbox, and its notices are switched on its own page, which Notifications opens', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Lunch?', from: 'Bo <bo@example.com>' }), { arrived: earlier(3) })
+  await signIn(run)
+  await page.evaluate((secret) => window.mail.addAccount({ email: 'second@example.com', secret, provider: 'gmail' }), gmail.secret)
+  const side = page.locator('.sidebar')
+  const list = page.locator('.threads')
+  const allInboxes = side.getByRole('button', { name: /^All Inboxes/ })
+  const secondRow = side.getByRole('button', { name: /^second@example\.com/ })
+  await allInboxes.click()
+  // Both accounts read the same fake server, so the message is there once for each.
+  await expect(list.getByText('Lunch?')).toHaveCount(2, { timeout: 15_000 })
+  await expect(allInboxes.locator('.nav-count')).toHaveText('2')
+  await expect(page).toHaveTitle('(2) xrnmail')
+  await expect(side.getByRole('img', { name: 'Not in All Inboxes' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Accounts', exact: true }).click()
+  const second = settings.getByRole('region', { name: 'second@example.com' })
+  await expect(settings.getByRole('region', { name: ME }).getByLabel('In All Inboxes')).toBeChecked()
+  await second.getByLabel('In All Inboxes').uncheck()
+  await expect(settings.getByRole('img', { name: 'Not in All Inboxes' })).toHaveCount(1)
+
+  // Notices: one switch, on the account's own page; Notifications lists each account and opens it.
+  await settings.getByRole('button', { name: 'Notifications', exact: true }).click()
+  await expect(settings.getByRole('checkbox', { name: /second@example\.com/ })).toHaveCount(0)
+  await settings.getByRole('button', { name: /^second@example\.com/ }).click()
+  await expect(second).toBeInViewport()
+  await second.getByLabel('Notifications').uncheck()
+  await settings.getByRole('button', { name: 'Notifications', exact: true }).click()
+  await expect(settings.getByRole('button', { name: /^second@example\.com/ })).toContainText('Off')
+  await expect(settings.getByRole('button', { name: /^me@example\.com/ })).toContainText('On')
+  await page.getByRole('button', { name: 'Done' }).click()
+
+  // All Inboxes and its count leave it out; it's still listed, marked, with its own inbox and count.
+  await expect(list.getByText('Lunch?')).toHaveCount(1)
+  await expect(list.locator('.account-mark[title="second@example.com"]')).toHaveCount(0)
+  await expect(allInboxes.locator('.nav-count')).toHaveText('1')
+  await expect(page).toHaveTitle('(1) xrnmail')
+  await expect(secondRow.getByRole('img', { name: 'Not in All Inboxes' })).toBeVisible()
+  await expect(secondRow.locator('.nav-count')).toHaveText('1')
+  await secondRow.click()
+  await expect(list.getByText('Lunch?')).toHaveCount(1)
+  await page.getByLabel('Search').fill('Lunch')
+  await expect(list.getByText('Lunch?')).toHaveCount(2)
+  expect(await page.evaluate(() => window.mail.settings())).toMatchObject({
+    hiddenFromAllInboxes: ['second@example.com'], identities: { 'second@example.com': { notify: false } }
+  })
+})
+
 test('the account a thread is in shows as a broad bar of its colour, in every list and over the thread', async () => {
   run = await launch({ colorScheme: 'dark' })
   const { page, gmail } = run
