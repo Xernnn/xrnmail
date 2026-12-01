@@ -724,9 +724,10 @@ merged it (the base). Its outline, schema 1:
   `signatures`, `signatureFor`, `templates`, `blocked`, `muted`, `unsubscribed`, `imagesFrom`,
   `undoSeconds`, `undoActionSeconds`, `defaultReply`, `quoteReplies`, `darkMail`, `images`,
   `readAfter`, `threadOrder`, `afterRemove`, `later`, `swipes`, `swipeLeft`, `swipeLeftLong`,
-  `swipeRight`, `swipeRightLong`, `clock24` and `faces`. Everything else is the device's own:
+  `swipeRight`, `swipeRightLong`, `clock24`, `faces` and `hiddenFromAllInboxes` (the accounts, by
+  address, kept out of All Inboxes, merged as a set). Everything else is the device's own:
   the theme, the layout and list, the sidebar, keys, quick actions, notices (an identity's
-  `notify`, `sound`), the backfill window, the xrnhub link, starting at login, and the old
+  `notify`, switched on the account's own part of Settings, and `sound`), the backfill window, the xrnhub link, starting at login, and the old
   `focused` lists. A field a device doesn't know is kept as it came, so an older one never
   drops what a newer one wrote.
 - **`threads`** is keyed by account address and thread, a newline between: Gmail's own thread id
@@ -810,6 +811,12 @@ The window is laid out as Edison Mail for Mac's is, rebuilt in this code from wh
   floats under a selection, and what every key and button does. With several accounts, All Inboxes
   asks for the inbox with no side, so it's whole; an account's own inbox, or the only account's, asks
   for Focused or Other, and its Other tab counts that account's alone (`AccountView.otherUnread`).
+  An account can be kept out of All Inboxes (`hiddenFromAllInboxes`, shared with the phone): its mail
+  still comes and its own inbox, folders and count are as ever, but All Inboxes, Unread and Today
+  leave it out, and so do their counts and the window's, tray's and dock's (`allInboxesUnread`).
+  Search, the gathered folders, the Assistant's lists, the Summary and the batches' waiting count
+  keep it: they find its mail by what it is, and Deliver now lets in every account's. The only
+  account is never kept out, since its inbox is the inbox. Its sidebar row carries a crossed eye.
 - `List.tsx`: a row (face, sender with a dot while unread, subject, lines of preview), its quick
   actions and its swipes. Where several accounts share a list, which includes search, Recently Seen,
   the Summary and the gathered drafts, a row carries a bar of its account's colour down its left

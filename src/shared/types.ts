@@ -37,9 +37,16 @@ export interface AccountView {
   otherUnread: number
   /** How its mail is marked in shared views. */
   color: string
+  /** Its mail is in All Inboxes and the counts across accounts. Off, it still syncs, and its own
+   *  inbox and folders show it as ever. Always on while it's the only account. */
+  inAllInboxes: boolean
   /** How far it is through reading what's new, while there's a lot to read. */
   progress: { done: number; total: number } | null
 }
+
+/** The unread figure for All Inboxes, which is also the window's, the tray's and the dock's: every
+ *  account's inbox but those kept out of it. */
+export const allInboxesUnread = (accounts: readonly AccountView[]): number => accounts.reduce((sum, a) => sum + (a.inAllInboxes ? a.unread : 0), 0)
 
 /** What the add-account form sends. */
 export interface NewAccount {
@@ -206,6 +213,10 @@ export interface Settings {
   imagesFrom: string[]
   /** Faces are looked up: Gravatar photos, company logos and site icons. Off, everyone has initials. */
   faces: boolean
+  /** Accounts, by address, whose mail stays out of All Inboxes and of what counts every account at
+   *  once (its unread figure, the window's and the tray's, Unread and Today). Each still syncs, and
+   *  its own inbox, folders and search show its mail. Shared with the phone. */
+  hiddenFromAllInboxes: string[]
 }
 
 /** A picture for an address: a person's photo, or a company's logo, as a data: address. */
@@ -497,7 +508,7 @@ export const SENDER_LISTS: readonly SenderList[] = ['vip', 'summary', 'muted', '
 export type ProfilePatch = Partial<Pick<Settings,
   'identities' | 'signatures' | 'signatureFor' | 'templates' | 'blocked' | 'muted' | 'notifyFocusedOnly' | 'sound' | 'undoSeconds' | 'undoActionSeconds' | 'defaultReply' | 'quoteReplies' | 'theme' | 'darkMail' | 'focused' | 'layout' | 'afterRemove' | 'previewLines' | 'attachmentCards' | 'sidebar' | 'sidebarIcons' | 'importanceMarks' | 'clock24' | 'keys' | 'keyChanges' |
   'quickOn' | 'quickActions' | 'swipes' | 'swipeLeft' | 'swipeLeftLong' | 'swipeRight' | 'swipeRightLong' |
-  'background' | 'startAtLogin' | 'images' | 'imagesFrom' | 'readAfter' | 'threadOrder' | 'faces'>> & {
+  'background' | 'startAtLogin' | 'images' | 'imagesFrom' | 'readAfter' | 'threadOrder' | 'faces' | 'hiddenFromAllInboxes'>> & {
   /** Only the times named. */
   later?: Partial<LaterTimes>
 }
