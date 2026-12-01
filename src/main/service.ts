@@ -1288,9 +1288,9 @@ export class MailService {
     // Back as a snooze comes back, and told of the same way.
     const back = this.store.settleReminders(now, (email) => this.ownAddresses(email))
     if (back > 0) this.sharing.changedHere()
-    const woken = this.store.wokenBetween(this.lastTick, now) + back
+    const woken = this.store.wokenBetween(this.lastTick, now)
     this.lastTick = now
-    if (landed.length + woken > 0) {
+    if (landed.length + woken.length + back > 0) {
       // A muted sender's mail lands like any other, and only goes unannounced.
       const settings = this.settings()
       const { muted } = settings
@@ -1298,7 +1298,7 @@ export class MailService {
       // An account whose notices are off tells nothing of what lands for it either.
       const silent = new Set(this.emails().filter((email) => settings.identities[email]?.notify === false))
       const told = (mail: (typeof landed)[number]): boolean => !mail.quiet && !isVip(mail.from, muted) && !silent.has(mail.account)
-      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + woken
+      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + woken.filter((ref) => !silent.has(ref.account)).length + back
       if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
       const summary = summed.filter(told)

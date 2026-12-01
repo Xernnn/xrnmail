@@ -1312,9 +1312,19 @@ export class Store {
     ) !== undefined
   }
 
-  /** How many snoozed threads came back in (after, upto]. */
-  wokenBetween(after: number, upto: number): number {
-    return Number(this.one('SELECT COUNT(*) AS n FROM snoozes WHERE until > ? AND until <= ?', after, upto)?.['n'] ?? 0)
+  /** Snoozed threads that came back in (after, upto] and still have something to come back to: mail
+   *  in the inbox (archived or deleted since, here, on the phone or in Gmail itself, nothing comes
+   *  back), and none that came after the snooze was set, which brought the thread back early and was
+   *  told of as it came, as the inbox's `away` reads it. */
+  wokenBetween(after: number, upto: number): ThreadRef[] {
+    const inbox = 'm.account = s.account AND m.thread = s.thread AND m.in_inbox = 1 AND m.hidden = 0 AND m.bin = 0 AND m.release_at <= ?'
+    return this.all(
+      `SELECT s.account, s.thread FROM snoozes s WHERE s.until > ? AND s.until <= ?
+         AND EXISTS (SELECT 1 FROM messages m WHERE ${inbox})
+         AND NOT EXISTS (SELECT 1 FROM messages m WHERE ${inbox} AND m.arrived > s.at)
+       ORDER BY s.until`,
+      after, upto, upto, upto
+    ).map((r) => ({ account: String(r['account']), thread: String(r['thread']) }))
   }
 
   /** With [copy], it's a draft read from the server, which that copy matches as it is. */
