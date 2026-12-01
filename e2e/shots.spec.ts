@@ -350,3 +350,48 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await run.stop()
   })
 }
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`an account kept out of All Inboxes ${colorScheme}`, async () => {
+    const run = await launch({ colorScheme, size: [1280, 840], pictures: FACES })
+    const { page, gmail } = run
+    fill(gmail)
+    await signIn(run)
+    await page.evaluate((secret) => window.mail.addAccount({ email: 'work@example.com', secret, provider: 'gmail' }), gmail.secret)
+    await page.evaluate(() => window.mail.saveProfile({ identities: {
+      'me@example.com': { name: 'Alex Kim', signature: '', aliases: [], color: '#2f6fb2', notify: true },
+      'work@example.com': { name: 'Alex Kim', signature: '', aliases: [], color: '#b4532a', notify: true }
+    } }))
+    const side = page.locator('.sidebar')
+    await side.getByRole('button', { name: /^All Inboxes/ }).click()
+    await page.locator('.threads .account-mark[title="work@example.com"]').first().waitFor({ timeout: 15_000 })
+    // Both read whole, so the counts are both accounts'.
+    await side.getByRole('button', { name: /^work@example\.com/ }).locator('.nav-count').waitFor()
+    await page.getByText('Updated just now').waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-all-inboxes-before.png` })
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByRole('button', { name: 'Accounts', exact: true }).click()
+    const work = settings.getByRole('region', { name: 'work@example.com' })
+    await work.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `${folder}/${colorScheme}-account-page-before.png` })
+    await work.getByLabel('In All Inboxes').uncheck()
+    await work.getByLabel('Notifications').uncheck()
+    await settings.getByRole('img', { name: 'Not in All Inboxes' }).waitFor()
+    await work.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `${folder}/${colorScheme}-account-page-after.png` })
+    await page.locator('.settings-page').evaluate((pane) => { pane.scrollTop = 0 })
+    await page.screenshot({ path: `${folder}/${colorScheme}-accounts-after.png` })
+    await settings.getByRole('button', { name: 'Notifications', exact: true }).click()
+    await settings.getByRole('button', { name: /^work@example\.com/ }).filter({ hasText: 'Off' }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-notifications-after.png` })
+    await page.getByRole('button', { name: 'Done' }).click()
+    await side.getByRole('img', { name: 'Not in All Inboxes' }).waitFor()
+    await page.locator('.threads .account-mark[title="work@example.com"]').first().waitFor({ state: 'detached' })
+    await page.screenshot({ path: `${folder}/${colorScheme}-all-inboxes-after.png` })
+    await side.getByRole('button', { name: /^work@example\.com/ }).click()
+    await page.locator('.view-title').filter({ hasText: 'Inbox' }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-hidden-account-inbox.png` })
+    await run.stop()
+  })
+}

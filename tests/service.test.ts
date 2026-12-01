@@ -7,7 +7,7 @@ import { MemorySecrets } from '@main/secrets'
 import { SmtpSender } from '@main/sender'
 import { parseUnsubscribe } from '@main/parse'
 import { cleanBatch, describeFailure, MailService, SEND_FAILED, UNDO_MS, WATCH_SETTLE_MS, type ServiceDeps } from '@main/service'
-import type { Draft } from '@shared/types'
+import { allInboxesUnread, type Draft } from '@shared/types'
 import { ImapSource, ImapWatcher, type ImapTimeouts } from '@main/source'
 import { Store } from '@main/store'
 import { ImapWriter } from '@main/writer'
@@ -2299,6 +2299,107 @@ describe('the sidebar', () => {
     expect(service.overview().assistant.packages).toBe(0)
     clock = at(13, 1)
     expect(service.overview().assistant.packages).toBe(1)
+  })
+})
+
+describe('an account kept out of All Inboxes', () => {
+  const SECOND = 'second@example.com'
+
+  /** Two accounts, both reading the same fake server, so each message is there once for each. */
+  beforeEach(async () => {
+    await signedIn()
+    service.saveBatch({ ...service.settings().batch, times: [] })
+    await service.addAccount({ email: SECOND, secret: gmail.secret, provider: GMAIL })
+    await eventually(() => expect(service.accounts().every((a) => a.syncedAt !== null && !a.syncing)).toBe(true))
+  })
+
+  const arrive = async (subject: string, hour: number, minute: number): Promise<void> => {
+    gmail.add(rawMail({ subject, text: 'Plans for the weekend.' }), { arrived: new Date(at(hour, minute)) })
+    clock = at(hour, minute + 1)
+    await service.syncAll()
+  }
+  const whose = (query: Parameters<MailService['list']>[0]): string[] => service.list(query).map((row) => `${row.account} ${row.subject}`)
+  const unreadAcrossAccounts = (): number => allInboxesUnread(service.accounts())
+
+  it("leaves its mail out of All Inboxes, Unread, Today and their counts, while its own inbox and search still have it", async () => {
+    await arrive('Lunch?', 10, 0)
+    expect(whose({ kind: 'inbox' })).toEqual([`${ME} Lunch?`, `${SECOND} Lunch?`])
+    expect(unreadAcrossAccounts()).toBe(2)
+
+    // As the page sends it: the address as it was typed.
+    service.saveProfile({ hiddenFromAllInboxes: ['Second@Example.com '] })
+    expect(service.settings().hiddenFromAllInboxes).toEqual([SECOND])
+    expect(whose({ kind: 'inbox' })).toEqual([`${ME} Lunch?`])
+    expect(whose({ kind: 'unread' })).toEqual([`${ME} Lunch?`])
+    expect(whose({ kind: 'today' })).toEqual([`${ME} Lunch?`])
+    expect(service.overview().today).toBe(1)
+    expect(unreadAcrossAccounts()).toBe(1)
+    expect(service.accounts().map((a) => [a.email, a.inAllInboxes, a.unread])).toEqual([[ME, true, 1], [SECOND, false, 1]])
+
+    // Still listed with the rest, its own inbox, Unread and Today whole; and a search finds it.
+    expect(whose({ kind: 'inbox', account: SECOND })).toEqual([`${SECOND} Lunch?`])
+    expect(whose({ kind: 'unread', account: SECOND })).toEqual([`${SECOND} Lunch?`])
+    expect(whose({ kind: 'search', text: 'weekend' })).toEqual([`${ME} Lunch?`, `${SECOND} Lunch?`])
+  })
+
+  it('still syncs: new mail reaches its own inbox, and stays out of All Inboxes', async () => {
+    service.saveProfile({ hiddenFromAllInboxes: [SECOND] })
+    gmail.add(rawMail({ subject: 'Tickets' }), { arrived: new Date(at(11, 0)) })
+    const seats = gmail.add(rawMail({ subject: 'Seats' }), { arrived: new Date(at(11, 2)) })
+    clock = at(11, 3)
+    await service.syncAll()
+    expect(whose({ kind: 'inbox', account: SECOND })).toEqual([`${SECOND} Seats`, `${SECOND} Tickets`])
+    expect(service.accounts().find((a) => a.email === SECOND)).toMatchObject({ unread: 2, inAllInboxes: false, error: null })
+    expect(whose({ kind: 'inbox' })).toEqual([`${ME} Seats`, `${ME} Tickets`])
+    // Read on the server meanwhile, it's read here too: the account is followed as any other.
+    gmail.change(seats, ['\\Inbox'], ['\\Seen'])
+    clock = at(11, 5)
+    await service.syncAll()
+    expect(service.accounts().map((a) => a.unread)).toEqual([1, 1])
+  })
+
+  it('is the only inbox there is once it is the only account, and goes back out with a second', async () => {
+    await arrive('Lunch?', 10, 0)
+    service.saveProfile({ hiddenFromAllInboxes: [SECOND] })
+    service.removeAccount(ME)
+    await eventually(() => expect(service.accounts().map((a) => a.email)).toEqual([SECOND]))
+    expect(whose({ kind: 'inbox' })).toEqual([`${SECOND} Lunch?`])
+    expect(service.accounts()[0]?.inAllInboxes).toBe(true)
+    expect(unreadAcrossAccounts()).toBe(1)
+    expect(service.overview().today).toBe(1)
+  })
+})
+
+describe('notices off for an account', () => {
+  const SECOND = 'second@example.com'
+
+  it('tells nothing of its mail, as it comes or when a batch lands, while the other account still tells', async () => {
+    await signedIn()
+    await service.addAccount({ email: SECOND, secret: gmail.secret, provider: GMAIL })
+    await eventually(() => expect(service.accounts().every((a) => a.syncedAt !== null && !a.syncing)).toBe(true))
+    service.saveProfile({ identities: { [SECOND]: { name: '', signature: '', aliases: [], color: '', notify: false } } })
+
+    // Live: one notice, for the account whose notices are on.
+    service.saveBatch({ ...service.settings().batch, live: true })
+    gmail.add(rawMail({ subject: 'Hello', from: 'Ada <ada@example.com>' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 31)
+    await service.tick()
+    await service.syncAll()
+    expect(landed).toHaveBeenCalledTimes(1)
+    expect(landed).toHaveBeenCalledWith(1, expect.objectContaining({ account: ME, subject: 'Hello' }))
+
+    // In a batch: the landing counts only that account's.
+    landed.mockClear()
+    service.saveBatch({ ...service.settings().batch, live: false, times: ['13:00'] })
+    gmail.add(rawMail({ subject: 'Lunch', from: 'Bao <bao@example.com>' }), { arrived: new Date(at(11, 0)) })
+    clock = at(11, 1)
+    await service.syncAll()
+    expect(service.overview().held).toBe(2)
+    clock = at(13, 1)
+    await service.tick()
+    expect(landed).toHaveBeenCalledTimes(1)
+    expect(landed).toHaveBeenCalledWith(1)
+    expect(service.list({ kind: 'inbox', account: SECOND }).map((row) => row.subject)).toEqual(['Lunch', 'Hello'])
   })
 })
 

@@ -120,7 +120,8 @@ const DEFAULT_SETTINGS: Settings = {
   readAfter: 0,
   threadOrder: 'oldest',
   later: DEFAULT_LATER,
-  faces: true
+  faces: true,
+  hiddenFromAllInboxes: []
 }
 
 const SWIPES: readonly SwipeAction[] = ['archive', 'trash', 'read', 'star', 'snooze', 'none']
@@ -244,6 +245,9 @@ const unique = (items: string[]): string[] => [...new Set(items)]
 
 const cleanSenders = (senders: string[]): string[] =>
   unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@'))).slice(0, 200)
+
+/** SQL that leaves out rows whose [column] is one of [values], a `?` for each; nothing with none. */
+const notIn = (column: string, values: readonly string[]): string => (values.length > 0 ? ` AND ${column} NOT IN (${values.map(() => '?').join(', ')})` : '')
 
 /** Text set as a new draft's body, in the form the editor keeps. */
 const escapeForEditor = (text: string): string => escapeHtml(text).replace(/\r?\n/g, '<br>')
@@ -578,8 +582,18 @@ export class MailService {
     })
   }
 
+  /** The accounts whose mail stays out of All Inboxes and what counts every account at once, while
+   *  there are several: the only account's inbox is the inbox, whatever was chosen for it. */
+  private outsideAll(settings = this.settings()): string[] {
+    const emails = this.emails()
+    if (emails.length < 2) return []
+    const hidden = new Set(settings.hiddenFromAllInboxes)
+    return emails.filter((email) => hidden.has(email.toLowerCase()))
+  }
+
   accounts(): AccountView[] {
     const now = this.deps.now()
+    const outside = this.outsideAll()
     return this.emails().map((email) => {
       const config = this.config(email)
       const status = this.statusOf(email)
@@ -595,7 +609,8 @@ export class MailService {
         folders: this.folders(email),
         unread: this.store.unreadThreads(now, 'm.account = ?', email) + this.store.remindedUnseen(email),
         otherUnread: this.store.unreadThreads(now, 'm.account = ? AND m.focus = 0', email),
-        color: this.identity(email).color
+        color: this.identity(email).color,
+        inAllInboxes: !outside.includes(email)
       }
     })
   }
@@ -1277,13 +1292,17 @@ export class MailService {
     this.lastTick = now
     if (landed.length + woken > 0) {
       // A muted sender's mail lands like any other, and only goes unannounced.
-      const muted = this.settings().muted
-      const quiet = this.quietOther()
-      const loud = senders.filter((mail) => !mail.quiet && !isVip(mail.from, muted) && (mail.focused || !quiet)).length + woken
+      const settings = this.settings()
+      const { muted } = settings
+      const quiet = this.quietOther(settings)
+      // An account whose notices are off tells nothing of what lands for it either.
+      const silent = new Set(this.emails().filter((email) => settings.identities[email]?.notify === false))
+      const told = (mail: (typeof landed)[number]): boolean => !mail.quiet && !isVip(mail.from, muted) && !silent.has(mail.account)
+      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + woken
       if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
-      const told = summed.filter((mail) => !mail.quiet && !isVip(mail.from, muted))
-      if (told.length > 0) this.deps.summarized?.(told.length, unique(told.map((mail) => mail.name || mail.from)))
+      const summary = summed.filter(told)
+      if (summary.length > 0) this.deps.summarized?.(summary.length, unique(summary.map((mail) => mail.name || mail.from)))
       this.deps.changed()
     }
     if (batch > 0) await this.report('batch', batch)
@@ -1509,14 +1528,16 @@ export class MailService {
 
   overview(): Overview {
     const now = this.deps.now()
-    const { summary } = this.settings()
+    const settings = this.settings()
+    const { summary } = settings
+    const outside = this.outsideAll(settings)
     return {
       held: this.store.heldCount(now),
       nextBatch: this.nextBatch(now),
       earlyLeft: this.earlyLeft(),
       labels: this.store.labelCounts(now),
       otherUnread: this.store.unreadThreads(now, 'm.focus = 0'),
-      today: this.store.unreadThreads(now, 'm.arrived >= ?', new Date(now).setHours(0, 0, 0, 0)),
+      today: this.store.unreadThreads(now, `m.arrived >= ?${notIn('m.account', outside)}`, new Date(now).setHours(0, 0, 0, 0), ...outside),
       spam: this.store.spamCount(now),
       assistant: this.store.assistantCounts(now),
       summary: {
@@ -1542,7 +1563,7 @@ export class MailService {
   /** A search shows what's kept here first, and below it what the servers find from before the
    *  keeping window, once they've answered. Leaving the search lets go of what they found. */
   list(query: ListQuery, limit = 200): ThreadRow[] {
-    const found = this.store.list(query, this.deps.now(), limit)
+    const found = this.store.list(query, this.deps.now(), limit, this.outsideAll())
     if (query.kind !== 'search') {
       this.old.leave()
       return found
@@ -2550,6 +2571,7 @@ export class MailService {
       readAfter: patch.readAfter === undefined ? settings.readAfter : patch.readAfter < 0 ? -1 : clamp(Math.round(patch.readAfter), 0, 60),
       threadOrder: patch.threadOrder === 'oldest' || patch.threadOrder === 'newest' ? patch.threadOrder : settings.threadOrder,
       faces: patch.faces ?? settings.faces,
+      hiddenFromAllInboxes: patch.hiddenFromAllInboxes ? cleanSenders(patch.hiddenFromAllInboxes).filter((who) => !who.startsWith('@')) : settings.hiddenFromAllInboxes,
       // Only the times named change, so two set one after the other both stay.
       later: patch.later ? cleanLater({ ...settings.later, ...patch.later }) : settings.later
     })

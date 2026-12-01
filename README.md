@@ -21,7 +21,7 @@ adds to it or leaves out, is under [Where it differs](#where-it-differs-from-edi
 *In batches: the next delivery and what's waiting sit over the list, and Deliver now lets it in early.
 More pictures are under [Pictures](#pictures).*
 
-Version 1.1.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
+Version 1.2.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
 [imapflow](https://imapflow.com) for IMAP, nodemailer for SMTP and SQLite (`node:sqlite`) for the mail
 kept on the laptop.
 
@@ -388,7 +388,10 @@ has withdrawn its desktop app, so the reference is the pictures in its Mac help 
 Kept from xrnmail, where Edison has nothing: batches and straight-through senders (As it arrives,
 which is how Edison always works, is one switch away), the delivery line
 over the list, Snoozed, Reminders and Attachments in the sidebar, search without Vietnamese marks, sender
-warnings, xrnhub, and the one-thing-at-a-time layout.
+warnings, xrnhub, and the one-thing-at-a-time layout. An account can be kept out of All Inboxes
+(Settings › Accounts): it still syncs and keeps its own inbox, folders and count, but All Inboxes,
+Unread, Today and the unread figures leave it out, on the phone too. Each account's notifications
+are switched in the same place.
 
 Not here, though Edison has them:
 
@@ -563,7 +566,7 @@ E2E_HEADLESS=1 npm run test:e2e    # builds, then drives the app, including a ho
 python3 -m unittest server/test_xrnmail_sync.py server/test_deploy.py   # the sync service (needs bcrypt)
 ```
 
-About 720 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
+About 730 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
 against the fake Gmail, with links and file opens recorded rather than opened and no lookups on the
 network. `E2E_HEADLESS=1` keeps their windows off the desktop; without it a tiling window manager
 makes them too narrow for three panes. CI (`.github/workflows/ci.yml`) runs the type check, the unit

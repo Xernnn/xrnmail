@@ -208,6 +208,20 @@ describe('sharing with the phone', () => {
     await eventually(async () => expect((await onServer())['threads']).toEqual({}))
   })
 
+  it('an account kept out of All Inboxes is kept out on both, by its address, and let back in from either', async () => {
+    const SECOND = 'second@example.com'
+    await service.addAccount({ email: SECOND, secret: gmail.secret, provider: 'gmail' })
+    await eventually(() => expect(service.accounts().every((a) => !a.syncing)).toBe(true))
+    service.saveProfile({ hiddenFromAllInboxes: [SECOND] })
+    await eventually(async () => expect((await settingsOn())['hiddenFromAllInboxes']).toEqual([SECOND]))
+
+    // The phone lets it back in and keeps this laptop's first account out instead.
+    await phoneWrites((doc) => ({ ...doc, settings: { ...(doc['settings'] as JsonObject), hiddenFromAllInboxes: [ME] } }))
+    await service.syncAll()
+    expect(service.settings().hiddenFromAllInboxes).toEqual([ME])
+    expect(service.accounts().map((a) => [a.email, a.inAllInboxes])).toEqual([[ME, false], [SECOND, true]])
+  })
+
   it("the phone's change lands at once while the window is up", async () => {
     service.holdShare('window')
     await eventually(() => expect(asked.some((line) => line.startsWith('GET /state?wait='))).toBe(true))
