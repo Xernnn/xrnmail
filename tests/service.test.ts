@@ -1029,6 +1029,41 @@ describe('snoozing', () => {
     expect(ids()).toEqual([])
   })
 
+  // Every snooze whose time came was told of as "1 new message", whatever had become of its
+  // thread since: one a reply had already brought back (told of as it came) rang again at the
+  // snooze's old time, one archived on the phone or in Gmail itself rang though nothing came back,
+  // and an account whose notices are off rang too.
+  it('a thread a reply has already brought back is not told of again when its snooze ends', async () => {
+    service.saveBatch({ ...service.settings().batch, live: true })
+    const thread = gmail.mails[0]?.thread
+    service.snooze([ref('Later')], clock + 3_600_000)
+    gmail.add(rawMail({ subject: 'Later', from: 'Ada <ada@example.com>' }), { arrived: new Date(clock + 60_000), thread })
+    await later(120_000) // the app ticks every few seconds, so one has gone by when a sync finds it
+    await service.syncAll()
+    expect(landed).toHaveBeenCalledTimes(1) // the reply, as it came
+    await later(3_600_000)
+    expect(landed).toHaveBeenCalledTimes(1)
+    expect(ids()).toEqual(['Later'])
+  })
+
+  it('a thread archived elsewhere meanwhile is not told of when its snooze ends', async () => {
+    service.snooze([ref('Later')], clock + 3_600_000)
+    gmail.change(gmail.mails[0]?.uid ?? 0, [])
+    clock += 60_000
+    await service.syncAll()
+    await later(3_600_000)
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual([])
+  })
+
+  it('an account whose notices are off tells nothing of a snooze ending', async () => {
+    service.saveProfile({ identities: { [ME]: { name: '', signature: '', aliases: [], color: '', notify: false } } })
+    service.snooze([ref('Later')], clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['Later'])
+  })
+
   it('refuses the past', () => {
     expect(() => service.snooze([ref('Later')], clock - 1)).toThrow('Pick a time in the future.')
   })
