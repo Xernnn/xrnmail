@@ -330,13 +330,29 @@ const unreachable = (service: string): string => `Couldn't reach ${service}.`
 const BUSY_CODES = new Set(['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG'])
 const BUSY_WORDS = /too many (simultaneous )?connections|try again later/i
 
-const refusedWords = (service: string): string => `${service.charAt(0).toUpperCase()}${service.slice(1)} refused this password.`
+const named = (service: string): string => `${service.charAt(0).toUpperCase()}${service.slice(1)}`
+const refusedWords = (service: string): string => `${named(service)} refused this password.`
+const webWords = (service: string): string => `Sign in to ${named(service)} on the web.`
 
-/** The server turned the password away: not a busy one, which is waited out like a lost connection. */
+/** Gmail's words for turning a sign-in away until the person signs in on its website, as an [ALERT]. */
+const WEB_WORDS = /web login required|log ?in via your web browser/i
+
+/** Gmail turning a sign-in away until the person signs in on its website, after one it found unusual
+ *  (a new network, a VPN's exit): `NO [WEBALERT <address>] Web login required.`, or an [ALERT] saying
+ *  to log in through the browser. The password is right. */
+export function webSignIn(error: unknown): boolean {
+  const e = error as { authenticationFailed?: boolean; serverResponseCode?: string; responseText?: string; code?: string; response?: string } | null
+  // Sending says it as SMTP's 534 5.7.14, with the same words.
+  if (e?.code === 'EAUTH') return WEB_WORDS.test(String(e.response ?? ''))
+  return e?.authenticationFailed === true && (String(e.serverResponseCode ?? '').toUpperCase() === 'WEBALERT' || WEB_WORDS.test(String(e.responseText ?? '')))
+}
+
+/** The server turned the password away: not a busy one, which is waited out like a lost connection,
+ *  nor Gmail wanting a sign-in on its website, which is waited out more slowly. */
 export function refusedLogin(error: unknown): boolean {
   const e = error as { authenticationFailed?: boolean; serverResponseCode?: string; responseText?: string } | null
   const busy = BUSY_CODES.has(String(e?.serverResponseCode ?? '').toUpperCase()) || BUSY_WORDS.test(String(e?.responseText ?? ''))
-  return e?.authenticationFailed === true && !busy
+  return e?.authenticationFailed === true && !busy && !webSignIn(error)
 }
 
 /** Asked for a connection to an account whose password the server refused: nothing is sent. */
@@ -349,6 +365,7 @@ export function describeFailure(error: unknown, service = 'the mail server'): st
   const e = error as { authenticationFailed?: boolean; serverResponseCode?: string; responseText?: string; message?: string }
   if (error instanceof SignInExpired) return SIGN_IN_AGAIN
   if (error instanceof LoginRefused) return error.message
+  if (webSignIn(error)) return webWords(service)
   if (refusedLogin(error)) return refusedWords(service)
   if (e?.message === SECRET_GONE || e?.message === KEYRING_SHUT) return String(e.message)
   if (e?.message?.includes('All Mail') || e?.message?.includes('no folders')) return String(e.message)
@@ -402,6 +419,10 @@ const WATCH_RETRY_MS = [2_000, 10_000, 30_000, 60_000]
  *  time it fails again: the network is often back within seconds of waking or of a VPN reconnecting.
  *  After the last, the three-minute passes carry on as usual. */
 export const PASS_RETRY_MS = [5_000, 15_000, 30_000, 60_000]
+/** How long an account Gmail wants signed in to on its website goes without signing in, before a pass
+ *  tries once more: soon enough to carry on by itself after that's done, seldom enough that the tries
+ *  don't look like someone guessing. */
+export const WEB_SIGN_IN_WAIT_MS = 15 * 60_000
 /** How many previews are remade at a time, so the app stays quick while it happens. */
 const SNIPPET_STEP = 50
 /** How long a watch waits after the server's last word before syncing, so a burst of them (a
@@ -739,6 +760,7 @@ export class MailService {
   /** The account's new login is kept: what waited on the old one goes again now. */
   private signedInAgain(email: string): void {
     this.store.deleteMeta(`refused:${email}`)
+    this.store.deleteMeta(`web-sign-in:${email}`)
     const status = this.statusOf(email)
     status.error = null
     this.stopRetrying(email)
@@ -835,6 +857,7 @@ export class MailService {
     // Every connection signs in here, so nothing else need know: an account whose password was
     // refused sends no LOGIN until it's entered again.
     if (this.isRefused(email)) throw new LoginRefused(this.refusedText(email))
+    if (this.waitingForWeb(email)) throw new LoginRefused(webWords(this.serviceName(email)))
     const key = `account:${email}`
     const secret = this.deps.secrets.get(key)
     if (!secret) throw new Error(this.deps.secrets.has(key) && !this.deps.secrets.available() ? KEYRING_SHUT : SECRET_GONE)
@@ -868,6 +891,11 @@ export class MailService {
   private refuse(email: string): void {
     if (!this.emails().includes(email)) return
     this.store.setMeta(`refused:${email}`, '1')
+    this.leaveAlone(email, this.refusedText(email))
+  }
+
+  /** No more tries, by a pass or the watch, and [said] beside the account. */
+  private leaveAlone(email: string, said: string): void {
     this.stopRetrying(email)
     const rewatch = this.rewatches.get(email)
     if (rewatch?.timer) clearTimeout(rewatch.timer)
@@ -875,12 +903,33 @@ export class MailService {
     const watch = this.watchers.get(email)
     if (watch) this.endWatch(watch)
     this.watchers.delete(email)
-    this.statusOf(email).error = this.refusedText(email)
+    this.statusOf(email).error = said
     this.deps.changed()
+  }
+
+  /** Until when an account Gmail wants signed in to on its website is left alone, if it is. Kept in
+   *  the store, so a restart waits too. */
+  private webWaitUntil(email: string): number | null {
+    const saved = this.store.meta(`web-sign-in:${email}`)
+    return saved === null ? null : Number(saved)
+  }
+
+  private waitingForWeb(email: string): boolean {
+    return (this.webWaitUntil(email) ?? 0) > this.deps.now()
+  }
+
+  /** As a refused password, for a while only: the password is right, and works again once the person
+   *  has signed in on the website. Then a pass tries once more, and one that gets through starts the
+   *  watch again. */
+  private waitForWeb(email: string): void {
+    if (!this.emails().includes(email)) return
+    this.store.setMeta(`web-sign-in:${email}`, String(this.deps.now() + WEB_SIGN_IN_WAIT_MS))
+    this.leaveAlone(email, webWords(this.serviceName(email)))
   }
 
   removeAccount(email: string): void {
     this.store.deleteMeta(`refused:${email}`)
+    this.store.deleteMeta(`web-sign-in:${email}`)
     this.saveEmails(this.emails().filter((e) => e !== email))
     this.removals.set(email, (this.removals.get(email) ?? 0) + 1)
     const watch = this.watchers.get(email)
@@ -966,7 +1015,8 @@ export class MailService {
     if (this.config(email).signIn === 'microsoft') {
       if (refusedLogin(error)) this.tokens.delete(email)
       if (error instanceof SignInExpired) this.refuse(email)
-    } else if (refusedLogin(error)) this.refuse(email)
+    } else if (webSignIn(error)) this.waitForWeb(email)
+    else if (refusedLogin(error)) this.refuse(email)
     this.deps.failed?.({ account: email, provider: this.config(email).provider, doing, error, ms: performance.now() - started, idle })
   }
 
@@ -981,6 +1031,10 @@ export class MailService {
     const status = this.statusOf(email)
     if (this.isRefused(email)) {
       status.error = this.refusedText(email)
+      return void this.deps.changed()
+    }
+    if (this.waitingForWeb(email)) {
+      status.error = webWords(this.serviceName(email))
       return void this.deps.changed()
     }
     // Asked for while one runs, by waking, the window coming back or the button, it goes again once
@@ -1022,7 +1076,7 @@ export class MailService {
 
   private watch(email: string): void {
     const open = this.deps.openWatcher
-    if (!open || !this.watching || this.watchers.has(email) || this.isRefused(email)) return
+    if (!open || !this.watching || this.watchers.has(email) || this.isRefused(email) || this.waitingForWeb(email)) return
     const mine: Watch = { stopped: false, watcher: null, settle: null }
     this.watchers.set(email, mine)
     const started = performance.now()
@@ -1061,7 +1115,7 @@ export class MailService {
       if (mine.watcher) background(mine.watcher.close())
       if (this.watchers.get(email) !== mine) return // stopped, or a newer watch has taken over
       this.watchers.delete(email)
-      if (!this.watching || !this.emails().includes(email) || this.isRefused(email)) return
+      if (!this.watching || !this.emails().includes(email) || this.isRefused(email) || this.waitingForWeb(email)) return
       const rewatch = this.rewatches.get(email) ?? { losses: 0, timer: null }
       this.rewatches.set(email, rewatch)
       if (rewatch.timer) return
@@ -1156,6 +1210,11 @@ export class MailService {
       status.syncedAt = this.deps.now()
       status.error = null
       this.stopRetrying(email)
+      // Let in again after Gmail wanted a sign-in on its website: the watch starts again too.
+      if (this.webWaitUntil(email) !== null) {
+        this.store.deleteMeta(`web-sign-in:${email}`)
+        this.watch(email)
+      }
     } catch (e) {
       const service = this.serviceName(email)
       // Cut short on purpose: the pass that follows says how it went.
@@ -2494,10 +2553,12 @@ export class MailService {
       this.logFailure(account, 'send', e, started)
       const draft = due()
       if (!draft) return null
-      this.store.saveDraft(e instanceof NeverLeft
-        ? { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: 'Waiting for a connection.' }
+      // Gmail wanting a sign-in on its website first is waited out, as it is for reading mail.
+      const waits = e instanceof NeverLeft || webSignIn(e)
+      this.store.saveDraft(waits
+        ? { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: e instanceof NeverLeft ? 'Waiting for a connection.' : webWords(this.serviceName(account)) }
         : { ...draft, state: 'failed', sendAt: null, error: describeSendFailure(e) })
-      if (!(e instanceof NeverLeft)) this.note(draft.account, SEND_FAILED)
+      if (!waits) this.note(draft.account, SEND_FAILED)
       this.deps.changed()
       return null
     }
