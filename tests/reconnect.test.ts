@@ -299,6 +299,25 @@ describe('a password the server refuses', () => {
     await eventually(() => expect(error()).toBeNull())
     await eventually(() => expect(gmail.idling).toBe(1))
   })
+  // Mail written on an account whose password had been refused said "Waiting for a connection.",
+  // which no connection would end: it waits for Sign in again.
+  it('a message on it says what it waits for, and goes once the password is entered again', async () => {
+    gmail.secret = 'efghefghefghefgh'
+    smtp.secret = gmail.secret
+    await service.syncAll()
+    expect(error()).toBe('Gmail refused this password.')
+    const draft = await service.startDraft({ kind: 'new' })
+    service.saveDraft(draft.id, { account: ME, from: '', to: 'ada@example.com', cc: '', bcc: '', subject: 'Hi', html: '<p>Hello</p>', text: 'Hello', quote: null })
+    service.send(draft.id)
+    clock += 11_000
+    await service.tick()
+    expect(service.drafts()[0]).toMatchObject({ state: 'queued', error: 'Gmail refused this password.' })
+    expect(smtp.received).toBe(0)
+    await service.signInAgain(ME, gmail.secret)
+    clock += 61_000
+    await service.tick()
+    await eventually(() => expect(smtp.sent).toHaveLength(1))
+  })
 })
 
 describe('the network changing', () => {
