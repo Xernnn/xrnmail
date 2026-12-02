@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { hasActions, noticeArgs, Notices, type NoticeDeps, type Runner } from '../src/main/notifier'
+import { hasActions, noticeArgs, Notices, serverName, type NoticeDeps, type Runner } from '../src/main/notifier'
 
 const CAPABILITIES = "(['actions', 'body', 'body-markup', 'icon-static', 'persistence'],)\n"
 const ref = { account: 'me@example.com', thread: 't1' }
@@ -162,6 +162,12 @@ describe('notices with no buttons', () => {
     expect(hasActions("(['body', 'body-hyperlinks'],)")).toBe(false)
     expect(hasActions("(['action-icons'],)")).toBe(false)
   })
+
+  it('reads the server\'s name as gdbus prints it', () => {
+    expect(serverName("('quickshell', 'quickshell', '', '1.2')\n")).toBe('quickshell')
+    expect(serverName("('SwayNotificationCenter', 'ErikReider', '0.10', '1.2')")).toBe('SwayNotificationCenter')
+    expect(serverName('')).toBe('')
+  })
 })
 
 describe('the sound', () => {
@@ -189,6 +195,76 @@ describe('the sound', () => {
     await settle()
     const chime = [deps.icon.replace('icon.png', 'new-mail.wav')]
     expect(players(ran)).toEqual([['pw-play', chime], ['pw-play', chime], ['pw-play', chime], ['paplay', chime], ['paplay', chime], ['paplay', chime]])
+  })
+
+  // The chime went through pw-play whatever the notification server was doing: with the desktop's
+  // notifications silenced (Do Not Disturb), new mail still sounded.
+  it('keeps quiet while the notification server is told to, and asks it each time', async () => {
+    let dnd = 'on'
+    const { runner, ran } = fakeRunner(async (file, args) => {
+      if (args.includes('org.freedesktop.Notifications.GetServerInformation')) return "('quickshell', 'quickshell', '', '1.2')\n"
+      if (file === 'omarchy-shell') return `${dnd}\n`
+      return CAPABILITIES
+    })
+    const { deps, notices: shown } = notices(runner, { sound: () => true })
+    shown.landed(1, preview)
+    shown.landed(5)
+    shown.summarized(2, ['Weekly Digest'])
+    await settle()
+    expect(players(ran).filter(([file]) => file !== 'omarchy-shell')).toEqual([])
+    dnd = 'off'
+    shown.landed(5)
+    await settle()
+    expect(players(ran).filter(([file]) => file !== 'omarchy-shell')).toEqual([['pw-play', [deps.chime]]])
+    expect(ran.filter(([file]) => file === 'omarchy-shell')).toEqual(Array(4).fill(['omarchy-shell', ['notifications', 'isDnd']]))
+  })
+
+  it('asks each notification server the way it answers', async () => {
+    const servers: [string, string, string, string][] = [
+      ['mako', 'makoctl', 'default\ndo-not-disturb\n', 'default\n'],
+      ['dunst', 'dunstctl', 'true\n', 'false\n'],
+      ['SwayNotificationCenter', 'swaync-client', 'true\n', 'false\n']
+    ]
+    for (const [name, program, quiet, loud] of servers) {
+      let answer = quiet
+      const { runner, ran } = fakeRunner(async (file, args) => {
+        if (args.includes('org.freedesktop.Notifications.GetServerInformation')) return `('${name}', 'someone', '1.0', '1.2')\n`
+        if (file === program) return answer
+        return CAPABILITIES
+      })
+      const { notices: shown } = notices(runner, { sound: () => true })
+      shown.landed(5)
+      await settle()
+      answer = loud
+      shown.landed(5)
+      await settle()
+      expect(players(ran).filter(([file]) => file === 'pw-play'), name).toHaveLength(1)
+    }
+  })
+
+  it('plays where the server is one it doesn\'t know, or can\'t say', async () => {
+    for (const information of ["('Plasma', 'KDE', '6.3', '1.2')\n", null]) {
+      const { runner, ran } = fakeRunner(async (_file, args) => {
+        if (args.includes('org.freedesktop.Notifications.GetServerInformation')) {
+          if (information === null) throw new Error('no server')
+          return information
+        }
+        return CAPABILITIES
+      })
+      const { notices: shown } = notices(runner, { sound: () => true })
+      shown.landed(5)
+      await settle()
+      expect(players(ran)).toHaveLength(1)
+    }
+    const { runner, ran } = fakeRunner(async (file, args) => {
+      if (args.includes('org.freedesktop.Notifications.GetServerInformation')) return "('quickshell', 'quickshell', '', '1.2')\n"
+      if (file === 'omarchy-shell') throw new Error('spawn omarchy-shell ENOENT')
+      return CAPABILITIES
+    })
+    const { notices: shown } = notices(runner, { sound: () => true })
+    shown.landed(5)
+    await settle()
+    expect(players(ran).filter(([file]) => file === 'pw-play')).toHaveLength(1)
   })
 
   it('is new-mail.wav: a short mono WAV made here', async () => {
