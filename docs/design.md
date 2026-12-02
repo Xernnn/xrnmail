@@ -391,6 +391,15 @@ fails, so it's heard with the window closed. It's two bell notes made from sine 
 with the icon so a player outside the app can read it. Only mail that's announced makes it: a muted
 sender's, an account with its notices off, and Other while only Focused is announced make none.
 
+A snooze or reminder coming back is told of by the tick, from `wokenBetween` and `settleReminders`,
+which answer the threads with their times. One thread back and nothing else is named as one new
+message is (`previewOf`: who wrote last other than you, or you, and the subject). A snooze is told of
+only while its thread has mail in the inbox and none newer than when it was set, the inbox's own
+`away` test: archived since, anywhere, there's nothing back, and a reply that woke it early was told
+of as it came. One whose time was more than `BACK_TOLD_WITHIN_MS` (5 minutes) before the tick that
+finds it, because the laptop was asleep or off, and any on an account with its notices off, bring
+the thread back quietly. The phone does the same.
+
 ## The Assistant
 
 `assistant.ts` decides Focused or Other, and finds parcels, travel, bills and events. It runs as mail is
