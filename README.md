@@ -88,8 +88,8 @@ kept on the laptop.
   middle folded below it over the first, and Reply at the foot and `r` still answer the newest.
 - **Trash and Spam:** read them, restore from them, or delete for good.
 - **Pinned:** pin a thread from its menu, a row's menu, or by dropping it on Pinned, and find it
-  there afterwards. A pin is this laptop's own note: the mail service isn't told, and flags stay free
-  for what they mean there.
+  there afterwards. A pin is xrnmail's own note, shared with the phone: the mail service isn't told,
+  and flags stay free for what they mean there.
 - **Recently Seen:** the threads you've opened, the last one first, wherever they are now: archived
   ones stay, and what's in Trash or Spam waits there. It keeps the last hundred, on this laptop only,
   and its right-click menu clears it. Reading from the list itself leaves its order as it is.
@@ -131,13 +131,15 @@ kept on the laptop.
   today is offered only while it's still today, and This evening only before it comes. Snoozed shows
   when each thread comes back, and Unsnooze, over the thread, on its row or under a selection, brings
   it back now. Snoozing a thread from Archive, or one a search found under Older, puts it back in the
-  inbox, to come back to.
+  inbox, to come back to. Archiving, deleting, moving or marking as spam a snoozed thread ends its
+  snooze, and Undo brings the snooze back with the thread.
 - **Remind if no reply:** beside Send, or on a message you sent from its ⋮, with snooze's times. If
   nobody else has written in the thread by then, it comes back to the top of the inbox, unread, with
   a bell on its row, and the notice says so; a reply from anyone else calls it off, and one of your
   own doesn't. Reminders lists what's waiting and when, and the thread shows it over its subject,
-  with Cancel reminder. It's kept on this laptop, as snoozes are: your mail service isn't told, and
-  archiving a thread that's in the inbox only because of a reminder changes nothing there.
+  with Cancel reminder. It's xrnmail's own, as snoozes are, and shared with the phone: your mail
+  service isn't told, and archiving a thread that's in the inbox only because of a reminder changes
+  nothing there. Archiving or deleting the thread ends the reminder, and Undo brings it back.
 - **Clearing out:** one-click unsubscribe, and blocking a sender or a whole @domain.
 - **Muted senders:** their mail arrives as usual and nothing announces it. From a message's menu, or
   Settings, Notifications.
@@ -426,8 +428,8 @@ Done differently:
 - How the Summary and batches sit together is xrnmail's, since Edison has no batches. A sender in the
   Summary waits for its time, not the next batch, and does with batches off; Deliver now is for the
   batch and leaves it waiting. Letting a sender straight through takes them out of it, and adding one
-  to it takes them off that list; an address in one beats its @domain in the other. Its mail stays in your service's inbox: only this laptop shows it
-  apart.
+  to it takes them off that list; an address in one beats its @domain in the other. Its mail stays
+  in your service's inbox: only xrnmail, here and on the phone, shows it apart.
 - The Inbox set is from Inbox's own Shift+? list, as people who used it wrote it down, since Google's
   help page only ever said to press Shift+?. Apple's page leaves out deleting, flagging and searching,
   so those are from Mail's menus. Outlook's is Outlook for Mac's.
@@ -570,7 +572,7 @@ E2E_HEADLESS=1 npm run test:e2e    # builds, then drives the app, including a ho
 python3 -m unittest server/test_xrnmail_sync.py server/test_deploy.py   # the sync service (needs bcrypt)
 ```
 
-About 730 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
+About 740 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
 against the fake Gmail, with links and file opens recorded rather than opened and no lookups on the
 network. `E2E_HEADLESS=1` keeps their windows off the desktop; without it a tiling window manager
 makes them too narrow for three panes. CI (`.github/workflows/ci.yml`) runs the type check, the unit
