@@ -69,6 +69,9 @@ export const MAX_WHOLE = 64 * 1024 * 1024
 const NOTE_MS = 10 * 60_000
 /** Beside the account when a message didn't go. What went wrong is on the draft, in Drafts. */
 export const SEND_FAILED = 'Sending failed. See Drafts.'
+/** A snooze or reminder whose time was longer ago than this brings its thread back without a notice:
+ *  the laptop was asleep or off at its time, and it isn't news by now. The phone's is the same. */
+export const BACK_TOLD_WITHIN_MS = 5 * 60_000
 
 const DEFAULT_SETTINGS: Settings = {
   batch: { live: false, times: ['09:00', '13:00', '17:00'], vip: [], earlyPerDay: 1 },
@@ -1286,11 +1289,11 @@ export class MailService {
     const summed = landed.filter((mail) => mail.summary)
     const batch = senders.length
     // Back as a snooze comes back, and told of the same way.
-    const back = this.store.settleReminders(now, (email) => this.ownAddresses(email))
-    if (back > 0) this.sharing.changedHere()
+    const reminded = this.store.settleReminders(now, (email) => this.ownAddresses(email))
+    if (reminded.length > 0) this.sharing.changedHere()
     const woken = this.store.wokenBetween(this.lastTick, now)
     this.lastTick = now
-    if (landed.length + woken.length + back > 0) {
+    if (landed.length + woken.length + reminded.length > 0) {
       // A muted sender's mail lands like any other, and only goes unannounced.
       const settings = this.settings()
       const { muted } = settings
@@ -1298,7 +1301,11 @@ export class MailService {
       // An account whose notices are off tells nothing of what lands for it either.
       const silent = new Set(this.emails().filter((email) => settings.identities[email]?.notify === false))
       const told = (mail: (typeof landed)[number]): boolean => !mail.quiet && !isVip(mail.from, muted) && !silent.has(mail.account)
-      const awake = woken.filter((ref) => !silent.has(ref.account))
+      // A snooze or reminder whose time was more than BACK_TOLD_WITHIN_MS ago (the laptop was asleep
+      // or off then) brings its thread back to the inbox without a notice: it isn't news by now.
+      const recent = (back: { until: number }): boolean => now - back.until <= BACK_TOLD_WITHIN_MS
+      const awake = woken.filter((ref) => recent(ref) && !silent.has(ref.account))
+      const back = reminded.filter(recent).length
       const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + awake.length + back
       // One thread back from its snooze, and nothing else: its notice names it, as one new message's
       // does, and opens it. No new mail came, so "1 new message" would be a notice about nothing.
