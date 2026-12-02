@@ -1073,6 +1073,15 @@ describe('snoozing', () => {
     expect(ids()).toEqual(['Later'])
   })
 
+  // A snooze whose time came while the laptop slept was told of when it woke, hours late, as if it
+  // had just come back; the phone had told of it at its time.
+  it('a snooze that ended more than five minutes ago brings its thread back without a notice', async () => {
+    service.snooze([ref('Later')], clock + 3_600_000)
+    await later(3_600_000 + 6 * 60_000) // asleep from before its time until six minutes after
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['Later'])
+  })
+
   it('refuses the past', () => {
     expect(() => service.snooze([ref('Later')], clock - 1)).toThrow('Pick a time in the future.')
   })
@@ -1133,6 +1142,16 @@ describe('reminders', () => {
     expect(service.list({ kind: 'reminders' })).toEqual([])
     await later(3_600_000)
     expect(ids()).toEqual([]) // nothing came back: Ada's reply waits for the next delivery, as any mail does
+  })
+
+  // A reminder that came due while the laptop was off or asleep was told of as "1 new message" at
+  // the first tick after, however late.
+  it('a reminder that came due more than five minutes ago brings its thread back without a notice', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    await later(3_600_000 + 6 * 60_000)
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['Any news?'])
   })
 
   it('is only for what you sent, and is cancelled from the reader', async () => {
