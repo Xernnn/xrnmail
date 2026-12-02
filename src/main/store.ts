@@ -115,6 +115,16 @@ export interface PendingAction {
   attempts: number
 }
 
+/** A thread's reminder as it's kept: the message it was set on, when, until when, and whether it has
+ *  come back and been opened since. */
+export interface KeptReminder {
+  messageId: string
+  at: number
+  until: number
+  fired: boolean
+  seen: boolean
+}
+
 /** A draft's copy in its account's Drafts folder. The UID only means something while the folder's
  *  UIDVALIDITY is [validity]; the Message-ID finds it again when that changes. */
 export interface DraftCopy {
@@ -1232,6 +1242,20 @@ export class Store {
     this.inTransaction(() => {
       this.db.prepare('DELETE FROM reminders WHERE account = ? AND thread = ?').run(ref.account, ref.thread)
       this.db.prepare('INSERT INTO reminders(account, thread, at, until, fired) VALUES(?,?,?,?,?)').run(ref.account, ref.thread, at, until, fired ? 1 : 0)
+    })
+  }
+
+  /** A thread's reminder whole, for Undo to put back as it was: opened since it came back or not. */
+  reminderRow(ref: ThreadRef): KeptReminder | null {
+    const row = this.one('SELECT message_id, at, until, fired, seen FROM reminders WHERE account = ? AND thread = ? ORDER BY id DESC LIMIT 1', ref.account, ref.thread)
+    return row ? { messageId: String(row['message_id']), at: Number(row['at']), until: Number(row['until']), fired: Number(row['fired']) === 1, seen: Number(row['seen']) === 1 } : null
+  }
+
+  putReminderBack(ref: ThreadRef, kept: KeptReminder): void {
+    this.inTransaction(() => {
+      this.db.prepare('DELETE FROM reminders WHERE account = ? AND thread = ?').run(ref.account, ref.thread)
+      this.db.prepare('INSERT INTO reminders(account, thread, message_id, at, until, fired, seen) VALUES(?,?,?,?,?,?,?)')
+        .run(ref.account, ref.thread, kept.messageId, kept.at, kept.until, kept.fired ? 1 : 0, kept.seen ? 1 : 0)
     })
   }
 
