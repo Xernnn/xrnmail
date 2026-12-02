@@ -115,6 +115,16 @@ export interface PendingAction {
   attempts: number
 }
 
+/** A thread's reminder as it's kept: the message it was set on, when, until when, and whether it has
+ *  come back and been opened since. */
+export interface KeptReminder {
+  messageId: string
+  at: number
+  until: number
+  fired: boolean
+  seen: boolean
+}
+
 /** A draft's copy in its account's Drafts folder. The UID only means something while the folder's
  *  UIDVALIDITY is [validity]; the Message-ID finds it again when that changes. */
 export interface DraftCopy {
@@ -1235,6 +1245,20 @@ export class Store {
     })
   }
 
+  /** A thread's reminder whole, for Undo to put back as it was: opened since it came back or not. */
+  reminderRow(ref: ThreadRef): KeptReminder | null {
+    const row = this.one('SELECT message_id, at, until, fired, seen FROM reminders WHERE account = ? AND thread = ? ORDER BY id DESC LIMIT 1', ref.account, ref.thread)
+    return row ? { messageId: String(row['message_id']), at: Number(row['at']), until: Number(row['until']), fired: Number(row['fired']) === 1, seen: Number(row['seen']) === 1 } : null
+  }
+
+  putReminderBack(ref: ThreadRef, kept: KeptReminder): void {
+    this.inTransaction(() => {
+      this.db.prepare('DELETE FROM reminders WHERE account = ? AND thread = ?').run(ref.account, ref.thread)
+      this.db.prepare('INSERT INTO reminders(account, thread, message_id, at, until, fired, seen) VALUES(?,?,?,?,?,?,?)')
+        .run(ref.account, ref.thread, kept.messageId, kept.at, kept.until, kept.fired ? 1 : 0, kept.seen ? 1 : 0)
+    })
+  }
+
   /** A thread was opened: it goes to the top of Recently Seen, and only the newest [RECENT_KEPT] stay. */
   saw(ref: ThreadRef, at: number): void {
     this.inTransaction(() => {
@@ -1277,8 +1301,8 @@ export class Store {
   /** Reminders put right as time passes: each finds its thread once the message it was set on is
    *  here, one that someone else has written in since goes, and those whose time has come with
    *  nobody having written come back. [own] is an account's own addresses, whose mail is no answer.
-   *  Returns how many came back. */
-  settleReminders(now: number, own: (account: string) => string[]): number {
+   *  Returns the threads that came back, each with when its time was. */
+  settleReminders(now: number, own: (account: string) => string[]): (ThreadRef & { until: number })[] {
     return this.inTransaction(() => {
       this.db.exec(`UPDATE reminders SET thread = (SELECT m.thread FROM messages m WHERE m.account = reminders.account AND m.message_id = reminders.message_id LIMIT 1)
         WHERE thread = '' AND message_id != '' AND EXISTS (SELECT 1 FROM messages m WHERE m.account = reminders.account AND m.message_id = reminders.message_id)`)
@@ -1290,7 +1314,10 @@ export class Store {
               AND m.hidden = 0 AND m.bin = 0 AND lower(m.from_address) NOT IN (SELECT value FROM json_each(?)))`)
           .run(account, JSON.stringify(own(account).map((a) => a.toLowerCase())))
       }
-      return Number(this.db.prepare("UPDATE reminders SET fired = 1, seen = 0 WHERE fired = 0 AND thread != '' AND until <= ?").run(now).changes)
+      const due = this.all("SELECT account, thread, until FROM reminders WHERE fired = 0 AND thread != '' AND until <= ? ORDER BY until", now)
+        .map((r) => ({ account: String(r['account']), thread: String(r['thread']), until: Number(r['until']) }))
+      this.db.prepare("UPDATE reminders SET fired = 1, seen = 0 WHERE fired = 0 AND thread != '' AND until <= ?").run(now)
+      return due
     })
   }
 
@@ -1312,9 +1339,19 @@ export class Store {
     ) !== undefined
   }
 
-  /** How many snoozed threads came back in (after, upto]. */
-  wokenBetween(after: number, upto: number): number {
-    return Number(this.one('SELECT COUNT(*) AS n FROM snoozes WHERE until > ? AND until <= ?', after, upto)?.['n'] ?? 0)
+  /** Snoozed threads that came back in (after, upto] and still have something to come back to: mail
+   *  in the inbox (archived or deleted since, here, on the phone or in Gmail itself, nothing comes
+   *  back), and none that came after the snooze was set, which brought the thread back early and was
+   *  told of as it came, as the inbox's `away` reads it. */
+  wokenBetween(after: number, upto: number): (ThreadRef & { until: number })[] {
+    const inbox = 'm.account = s.account AND m.thread = s.thread AND m.in_inbox = 1 AND m.hidden = 0 AND m.bin = 0 AND m.release_at <= ?'
+    return this.all(
+      `SELECT s.account, s.thread, s.until FROM snoozes s WHERE s.until > ? AND s.until <= ?
+         AND EXISTS (SELECT 1 FROM messages m WHERE ${inbox})
+         AND NOT EXISTS (SELECT 1 FROM messages m WHERE ${inbox} AND m.arrived > s.at)
+       ORDER BY s.until`,
+      after, upto, upto, upto
+    ).map((r) => ({ account: String(r['account']), thread: String(r['thread']), until: Number(r['until']) }))
   }
 
   /** With [copy], it's a draft read from the server, which that copy matches as it is. */

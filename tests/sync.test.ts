@@ -225,6 +225,13 @@ describe('a change to a great many messages', () => {
 })
 
 describe('batches', () => {
+  // Batch times are times of day, so these run at a set one, 10:30 today, well away from them all.
+  // Run at the real time a minute or two before 09:00, 13:00 or 17:00, the mail they add had been
+  // let in already by the time they looked.
+  beforeEach(() => {
+    now = new Date().setHours(10, 30, 0, 0)
+  })
+
   it('holds new mail and shows it only at its moment', async () => {
     await sync() // the account exists from here; what comes next is new
     const arrived = new Date(now + 60_000)

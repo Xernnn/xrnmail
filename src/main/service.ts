@@ -29,7 +29,7 @@ import { describeSendFailure, NeverLeft, Unmade, type MailSender } from './sende
 import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
-import type { DraftCopy, DraftLink, Located, MessageDetail, PendingAction, Store } from './store'
+import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store } from './store'
 import { syncAccount, type Ruled } from './sync'
 import { Refused, type MailWriter, type Moved } from './writer'
 import { batchSettings, identity as checkedIdentity, profile, summarySettings, texts } from './checks'
@@ -69,6 +69,9 @@ export const MAX_WHOLE = 64 * 1024 * 1024
 const NOTE_MS = 10 * 60_000
 /** Beside the account when a message didn't go. What went wrong is on the draft, in Drafts. */
 export const SEND_FAILED = 'Sending failed. See Drafts.'
+/** A snooze or reminder whose time was longer ago than this brings its thread back without a notice:
+ *  the laptop was asleep or off at its time, and it isn't news by now. The phone's is the same. */
+export const BACK_TOLD_WITHIN_MS = 5 * 60_000
 
 const DEFAULT_SETTINGS: Settings = {
   batch: { live: false, times: ['09:00', '13:00', '17:00'], vip: [], earlyPerDay: 1 },
@@ -243,8 +246,11 @@ const clamp = (value: number, low: number, high: number): number =>
 
 const unique = (items: string[]): string[] => [...new Set(items)]
 
+/** How many senders each list keeps, as the phone's do. */
+const MOST_SENDERS = 200
+
 const cleanSenders = (senders: string[]): string[] =>
-  unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@'))).slice(0, 200)
+  unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@'))).slice(0, MOST_SENDERS)
 
 /** SQL that leaves out rows whose [column] is one of [values], a `?` for each; nothing with none. */
 const notIn = (column: string, values: readonly string[]): string => (values.length > 0 ? ` AND ${column} NOT IN (${values.map(() => '?').join(', ')})` : '')
@@ -378,6 +384,15 @@ const SNIPPET_STEP = 50
  *  phone marking thirty messages read) is one sync. */
 export const WATCH_SETTLE_MS = 750
 
+/** One account's snoozes and reminders that a change ended, and whether it queued anything for the
+ *  server: archiving a thread that's in the inbox only because a reminder brought it back doesn't. */
+interface Ended {
+  account: string
+  queued: boolean
+  snoozes: (ThreadRef & { at: number; until: number })[]
+  reminders: { ref: ThreadRef; reminder: KeptReminder }[]
+}
+
 /** One account's watch on its inbox, from the moment it starts signing in. */
 interface Watch {
   stopped: boolean
@@ -434,6 +449,9 @@ export class MailService {
   private copyRefusals = new Map<number, number>()
   /** Drafts thrown away while Undo lasts: when each goes for good, and how it was. */
   private discarding = new Map<number, { at: number; was: Draft }>()
+  /** The snoozes and reminders a change ended, by its Undo's number, for Undo to put back with the
+   *  mail: each account's, whether it queued anything for the server, and until when it's kept. */
+  private ended = new Map<number, { until: number; accounts: Ended[] }>()
   /** Drafts on the server too big to bring here, so they aren't fetched again each pass. */
   private tooBig = new Set<string>()
   /** Searches of the servers, for mail from before the keeping window. */
@@ -1286,11 +1304,11 @@ export class MailService {
     const summed = landed.filter((mail) => mail.summary)
     const batch = senders.length
     // Back as a snooze comes back, and told of the same way.
-    const back = this.store.settleReminders(now, (email) => this.ownAddresses(email))
-    if (back > 0) this.sharing.changedHere()
-    const woken = this.store.wokenBetween(this.lastTick, now) + back
+    const reminded = this.store.settleReminders(now, (email) => this.ownAddresses(email))
+    if (reminded.length > 0) this.sharing.changedHere()
+    const woken = this.store.wokenBetween(this.lastTick, now)
     this.lastTick = now
-    if (landed.length + woken > 0) {
+    if (landed.length + woken.length + reminded.length > 0) {
       // A muted sender's mail lands like any other, and only goes unannounced.
       const settings = this.settings()
       const { muted } = settings
@@ -1298,8 +1316,17 @@ export class MailService {
       // An account whose notices are off tells nothing of what lands for it either.
       const silent = new Set(this.emails().filter((email) => settings.identities[email]?.notify === false))
       const told = (mail: (typeof landed)[number]): boolean => !mail.quiet && !isVip(mail.from, muted) && !silent.has(mail.account)
-      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + woken
-      if (loud > 0) this.deps.landed?.(loud)
+      // A snooze or reminder whose time was more than BACK_TOLD_WITHIN_MS ago (the laptop was asleep
+      // or off then) brings its thread back to the inbox without a notice: it isn't news by now.
+      const recent = (back: { until: number }): boolean => now - back.until <= BACK_TOLD_WITHIN_MS
+      const back = [...woken, ...reminded].filter((ref) => recent(ref) && !silent.has(ref.account))
+      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + back.length
+      // One thread back from its snooze or its reminder, and nothing else: its notice names it, as one
+      // new message's does, and opens it. No new mail came, so "1 new message" would be a notice
+      // about nothing.
+      const only = loud === 1 && back.length === 1 && back[0] ? this.previewOf(back[0], now) : undefined
+      if (only) this.deps.landed?.(1, only)
+      else if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
       const summary = summed.filter(told)
       if (summary.length > 0) this.deps.summarized?.(summary.length, unique(summary.map((mail) => mail.name || mail.from)))
@@ -1310,6 +1337,15 @@ export class MailService {
     await Promise.all(this.emails().map((email) => this.flush(email)))
     await this.sendDue()
     await Promise.all(this.emails().map((email) => this.pushDrafts(email)))
+  }
+
+  /** Who and what a thread is, for its notice: the newest message in it someone else wrote, or the
+   *  newest if it's all yours. */
+  private previewOf(ref: ThreadRef, now: number): Landed | undefined {
+    const messages = this.store.thread(ref.account, ref.thread, now)
+    const own = this.ownAddresses(ref.account)
+    const last = messages.filter((m) => !own.includes(m.from.address.toLowerCase())).at(-1) ?? messages.at(-1)
+    return last && { from: last.from.name || last.from.address, subject: last.subject, account: ref.account, thread: ref.thread }
   }
 
   private nextGroup(): number {
@@ -1349,9 +1385,7 @@ export class MailService {
         return action.kind === 'archive' && this.store.reminder(ref)?.fired && !found.some((s) => s.labels.includes(INBOX)) ? [] : found
       })
       this.change(email, states, action, group, wait)
-      if (endsSnooze(action)) mine.forEach((ref) => this.store.unsnooze(ref))
-      if (endsSnooze(action)) mine.forEach((ref) => this.store.unremind(ref))
-      if (endsSnooze(action)) this.sharing.changedHere()
+      if (endsSnooze(action)) this.endSnoozes(group, email, mine, states.length > 0, now + wait)
       if (action.kind === 'read') mine.forEach((ref) => this.store.seeReminder(ref))
     }
     return group
@@ -1360,15 +1394,68 @@ export class MailService {
   /** A change already on its way to the server can't be called back: put back here, the server
    *  would make it anyway, and the mail would show where the server no longer has it. */
   undo(token: number): void {
+    const restored = new Set<string>()
+    const late = new Set<string>()
     for (const item of this.store.actionsInGroup(token)) {
       if (this.underWay.has(item.id)) {
         this.note(item.account, 'Too late to undo')
+        late.add(item.account)
         continue
       }
       this.store.restoreMail(item.before)
       this.store.finishAction(item.id)
+      restored.add(item.account)
     }
+    this.snoozesBack(token, (ended) => !late.has(ended.account) && (restored.has(ended.account) || !ended.queued))
     this.deps.changed()
+  }
+
+  /** Archiving, deleting or moving a thread ends its snooze and its reminder. What they were is kept
+   *  while Undo lasts, so Undo puts them back with the mail: undone, a snoozed thread went back to
+   *  the inbox for good, and one waiting on a reminder lost it. */
+  private endSnoozes(group: number, email: string, refs: ThreadRef[], queued: boolean, due: number): void {
+    const now = this.deps.now()
+    for (const [token, kept] of this.ended) if (kept.until < now) this.ended.delete(token)
+    const snoozes = refs.flatMap((ref) => {
+      const snooze = this.store.snoozeOf(ref)
+      return snooze ? [{ ...ref, ...snooze }] : []
+    })
+    const reminders = refs.flatMap((ref) => {
+      const reminder = this.store.reminderRow(ref)
+      return reminder ? [{ ref, reminder }] : []
+    })
+    if (snoozes.length + reminders.length > 0) {
+      const kept = this.ended.get(group) ?? { until: 0, accounts: [] }
+      kept.until = Math.max(kept.until, due + RETRY_MS)
+      kept.accounts.push({ account: email, queued, snoozes, reminders })
+      this.ended.set(group, kept)
+    }
+    refs.forEach((ref) => this.store.unsnooze(ref))
+    refs.forEach((ref) => this.store.unremind(ref))
+    this.sharing.changedHere()
+  }
+
+  /** The snoozes and reminders [token] ended, put back for the accounts [back] says, unless a new
+   *  one was set meanwhile. A snooze whose time has passed meanwhile stays ended. */
+  private snoozesBack(token: number, back: (ended: Ended) => boolean): void {
+    const kept = this.ended.get(token)
+    if (!kept) return
+    this.ended.delete(token)
+    const now = this.deps.now()
+    let any = false
+    for (const ended of kept.accounts.filter(back)) {
+      for (const { at, until, ...ref } of ended.snoozes) {
+        if (until <= now || this.store.snoozeOf(ref)) continue
+        this.store.snooze(ref, at, until)
+        any = true
+      }
+      for (const { ref, reminder } of ended.reminders) {
+        if (this.store.reminderRow(ref)) continue
+        this.store.putReminderBack(ref, reminder)
+        any = true
+      }
+    }
+    if (any) this.sharing.changedHere()
   }
 
   /** At most one waits behind the one running, so a change made as a flush finishes isn't left for
@@ -2359,9 +2446,10 @@ export class MailService {
       const draft = due()
       if (!draft) return null
       // Nothing has left. A lost connection or a keyring not open yet can wait; a sign-in that's gone
-      // needs the person.
+      // needs the person. A password the server refused waits for Sign in again, and says so.
       const gone = (e as Error).message === SECRET_GONE || e instanceof SignInExpired
-      const waiting = (e as Error).message === KEYRING_SHUT ? 'Waiting for the system keyring.' : 'Waiting for a connection.'
+      const waiting = e instanceof LoginRefused ? e.message
+        : (e as Error).message === KEYRING_SHUT ? 'Waiting for the system keyring.' : 'Waiting for a connection.'
       this.store.saveDraft(gone
         ? { ...draft, state: 'failed', sendAt: null, error: describeFailure(e) }
         : { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: waiting })
@@ -2592,6 +2680,9 @@ export class MailService {
     if (on && (list === 'blocked' || list === 'vip') && addresses.some((a) => this.ownerOf(a))) throw new Error("That's one of your own addresses.")
     const settings = this.settings()
     const edited = (from: string[]): string[] => editedSenders(from, addresses, on)
+    // A full list kept its first ones and let the newest go, so a sender blocked looked blocked and wasn't.
+    const kept = cleanSenders(edited(list === 'vip' ? settings.batch.vip : list === 'summary' ? settings.summary.senders : settings[list]))
+    if (on && cleanSenders(addresses).some((who) => !kept.includes(who))) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
     if (list === 'vip') return this.saveBatch({ vip: edited(settings.batch.vip) })
     if (list === 'summary') return this.saveSummary({ senders: edited(settings.summary.senders) })
     this.saveSettings({ ...settings, [list]: cleanSenders(edited(settings[list])) })
