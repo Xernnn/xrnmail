@@ -85,25 +85,29 @@ away.
 - Delete and spam change the row's `bin` at once, which is what makes Undo possible. `hidden` is only for
   mail being deleted for good, and Gmail's own unsent drafts. Every read leaves out hidden rows, as it
   does held ones.
-- Snoozing is kept here only (`snoozes`), and Gmail isn't told. A thread is away while `until` is ahead
+- Snoozing is kept by xrnmail (`snoozes`), and shared with the phone (see Shared with the phone), but
+  the mail service isn't told. A thread is away while `until` is ahead
   and nothing newer has landed in it, so a reply wakes it. It sorts by `until` once it's back.
   - A snooze comes back to the inbox, so a thread that isn't in it (archived, or found on the server
     from before the window) is moved there first, an action Undo calls back with the snooze. A thread
     from before the window is fetched first, as for any action, and is ordinary mail from then on
     (`keepOutside`): the keeping step leaves a snoozed thread whatever its age.
-- A reminder is kept here only too (`reminders`): a thread comes back at `until` if nobody but you
-  has written in it since `at`, when the message was sent. One set as a message goes knows only that
+- A reminder is kept the same way (`reminders`), shared and not on the server: a thread comes back
+  at `until` if nobody but you has written in it since `at`, when the message was sent. One set as a message goes knows only that
   message's Message-ID until its copy in Sent is here, and then its thread. Each tick puts them
   right: one whose thread has mail from someone else since goes, and one whose time has come is
   marked `fired` and told of as a woken snooze is. A fired one puts its thread in the inbox's list,
   on top from its time, as unread until it's opened (`seen`), and in the account's count; the inbox's
   query is the one it always was while none has fired. Archiving a thread that's there only because
   of its reminder lets the reminder go and sends nothing: on a folder service, archiving would move
-  your own copy out of Sent. Archiving, deleting and moving end one, as they end a snooze.
-- A pin is kept here only as well (`pins`, by thread). IMAP has no mark for it, and a flag already
-  means something on the server. Pinned lists pinned threads from everywhere but Trash and Spam, and
+  your own copy out of Sent. Archiving, deleting and moving end one, as they end a snooze. What a
+  change ended is kept by its Undo number while Undo lasts, and Undo puts the snooze and the reminder
+  back with the mail (a snooze whose time passed meanwhile stays ended); a change already on its way
+  leaves them ended, as it leaves the mail.
+- A pin is kept the same way (`pins`, by thread), shared and not on the server. IMAP has no mark
+  for it, and a flag already means something on the server. Pinned lists pinned threads from everywhere but Trash and Spam, and
   a pinned thread keeps its place in every other list.
-- Recently Seen is this laptop's own as well (`recent`, by thread, with when it was last opened). The
+- Recently Seen is this laptop's own, not shared (`recent`, by thread, with when it was last opened). The
   page opens a thread through the same call whatever list it's in, and that call notes it, except
   from Recently Seen itself, so the list doesn't reorder under the pointer or under j and k. The
   newest hundred stay. It lists threads from everywhere but Trash and Spam, as Pinned does.
@@ -390,6 +394,15 @@ fails, so it's heard with the window closed. It's two bell notes made from sine 
 `scripts/make-chime.mjs`, so no one else's recording is in the app, and it's unpacked from the archive
 with the icon so a player outside the app can read it. Only mail that's announced makes it: a muted
 sender's, an account with its notices off, and Other while only Focused is announced make none.
+
+A snooze or reminder coming back is told of by the tick, from `wokenBetween` and `settleReminders`,
+which answer the threads with their times. One thread back and nothing else is named as one new
+message is (`previewOf`: who wrote last other than you, or you, and the subject). A snooze is told of
+only while its thread has mail in the inbox and none newer than when it was set, the inbox's own
+`away` test: archived since, anywhere, there's nothing back, and a reply that woke it early was told
+of as it came. One whose time was more than `BACK_TOLD_WITHIN_MS` (5 minutes) before the tick that
+finds it, because the laptop was asleep or off, and any on an account with its notices off, bring
+the thread back quietly. The phone does the same.
 
 ## The Assistant
 

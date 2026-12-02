@@ -1006,9 +1006,18 @@ describe('snoozing', () => {
     expect(ids()).toEqual(['Newer'])
     expect(service.list({ kind: 'snoozed' }).map((r) => r.subject)).toEqual(['Later'])
     await later(3_600_000 + 1000)
-    expect(landed).toHaveBeenCalledWith(1)
+    expect(landed).toHaveBeenCalledTimes(1)
     expect(ids()).toEqual(['Later', 'Newer'])
     expect(service.list({ kind: 'snoozed' })).toEqual([])
+  })
+
+  // A snooze's end was told of as "xrnmail: 1 new message", though no new mail had come, and its
+  // notice didn't say which thread or open it: it read as a notice about nothing.
+  it('a thread back from its snooze is named on its notice, as one new message is', async () => {
+    const thread = ref('Later')
+    service.snooze([thread], clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    expect(landed).toHaveBeenCalledWith(1, { from: 'Ada Lovelace', subject: 'Later', ...thread })
   })
 
   it('a new reply wakes it early', async () => {
@@ -1027,6 +1036,75 @@ describe('snoozing', () => {
     service.act([thread], { kind: 'archive' })
     await later(3_600_000 + 1000)
     expect(ids()).toEqual([])
+  })
+
+  // Archiving or deleting a snoozed thread ends its snooze, and its Undo put the mail back but not
+  // the snooze: the thread was back in the inbox at once, for good, and the phone heard it had ended.
+  it('Undo of archiving it puts the snooze back, and the thread still comes back at its time', async () => {
+    const thread = ref('Later')
+    service.snooze([thread], clock + 3_600_000)
+    const token = service.act([thread], { kind: 'archive' })
+    expect(service.list({ kind: 'snoozed' })).toEqual([])
+    service.undo(token)
+    expect(ids()).toEqual([])
+    expect(service.list({ kind: 'snoozed' }).map((r) => r.subject)).toEqual(['Later'])
+    await later(3_600_000 + 1000)
+    expect(ids()).toEqual(['Later'])
+    expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).toEqual([])
+  })
+
+  it('a change Undo was too late for leaves the snooze ended', async () => {
+    const thread = ref('Later')
+    service.snooze([thread], clock + 3_600_000)
+    const token = service.act([thread], { kind: 'archive' })
+    await later(UNDO_MS + 1000)
+    await eventually(() => expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).not.toEqual([]))
+    service.undo(token)
+    expect(service.list({ kind: 'snoozed' })).toEqual([])
+  })
+
+  // Every snooze whose time came was told of as "1 new message", whatever had become of its
+  // thread since: one a reply had already brought back (told of as it came) rang again at the
+  // snooze's old time, one archived on the phone or in Gmail itself rang though nothing came back,
+  // and an account whose notices are off rang too.
+  it('a thread a reply has already brought back is not told of again when its snooze ends', async () => {
+    service.saveBatch({ ...service.settings().batch, live: true })
+    const thread = gmail.mails[0]?.thread
+    service.snooze([ref('Later')], clock + 3_600_000)
+    gmail.add(rawMail({ subject: 'Later', from: 'Ada <ada@example.com>' }), { arrived: new Date(clock + 60_000), thread })
+    await later(120_000) // the app ticks every few seconds, so one has gone by when a sync finds it
+    await service.syncAll()
+    expect(landed).toHaveBeenCalledTimes(1) // the reply, as it came
+    await later(3_600_000)
+    expect(landed).toHaveBeenCalledTimes(1)
+    expect(ids()).toEqual(['Later'])
+  })
+
+  it('a thread archived elsewhere meanwhile is not told of when its snooze ends', async () => {
+    service.snooze([ref('Later')], clock + 3_600_000)
+    gmail.change(gmail.mails[0]?.uid ?? 0, [])
+    clock += 60_000
+    await service.syncAll()
+    await later(3_600_000)
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual([])
+  })
+
+  it('an account whose notices are off tells nothing of a snooze ending', async () => {
+    service.saveProfile({ identities: { [ME]: { name: '', signature: '', aliases: [], color: '', notify: false } } })
+    service.snooze([ref('Later')], clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['Later'])
+  })
+
+  // A snooze whose time came while the laptop slept was told of when it woke, hours late, as if it
+  // had just come back; the phone had told of it at its time.
+  it('a snooze that ended more than five minutes ago brings its thread back without a notice', async () => {
+    service.snooze([ref('Later')], clock + 3_600_000)
+    await later(3_600_000 + 6 * 60_000) // asleep from before its time until six minutes after
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['Later'])
   })
 
   it('refuses the past', () => {
@@ -1055,7 +1133,7 @@ describe('reminders', () => {
     expect(service.list({ kind: 'reminders' }).map((r) => [r.subject, r.remind])).toEqual([['Any news?', { at: clock + 3_600_000, fired: false }]])
     service = make() // and it survives a restart
     await later(3_600_000 + 1000)
-    expect(landed).toHaveBeenCalledWith(1)
+    expect(landed).toHaveBeenCalledTimes(1)
     expect(ids()).toEqual(['Any news?', 'Newer'])
     const [back] = service.list({ kind: 'inbox' })
     expect(back).toMatchObject({ unread: 1, remind: { fired: true } })
@@ -1089,6 +1167,53 @@ describe('reminders', () => {
     expect(service.list({ kind: 'reminders' })).toEqual([])
     await later(3_600_000)
     expect(ids()).toEqual([]) // nothing came back: Ada's reply waits for the next delivery, as any mail does
+  })
+
+  // A reminder coming back was told of as "xrnmail: 1 new message", though nothing new had come,
+  // and its notice didn't say which thread or open it.
+  it('a thread back from its reminder is named on its notice, as one new message is', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    const thread = ref('Any news?')
+    expect(landed).toHaveBeenCalledWith(1, { from: 'Me', subject: 'Any news?', ...thread })
+  })
+
+  // A reminder that came due while the laptop was off or asleep was told of as "1 new message" at
+  // the first tick after, however late.
+  it('a reminder that came due more than five minutes ago brings its thread back without a notice', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    await later(3_600_000 + 6 * 60_000)
+    expect(landed).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['Any news?'])
+  })
+
+  // Deleting a thread ends its reminder, and Undo put the mail back without it.
+  it('Undo of deleting its thread puts the reminder back', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    const thread = ref('Any news?', { kind: 'sent' })
+    const token = service.act([thread], { kind: 'trash' })
+    expect(service.list({ kind: 'reminders' })).toEqual([])
+    service.undo(token)
+    expect(service.list({ kind: 'reminders' }).map((r) => r.subject)).toEqual(['Any news?'])
+    await later(3_600_000 + 1000)
+    expect(ids()).toEqual(['Any news?'])
+  })
+
+  // A thread in the inbox only because its reminder brought it back is archived by letting the
+  // reminder go, with nothing for the server; its Undo had nothing to put back, and the thread was gone.
+  it('Undo of archiving a thread its reminder brought back puts it back in the inbox', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    const thread = ref('Any news?')
+    const token = service.act([thread], { kind: 'archive' })
+    expect(ids()).toEqual([])
+    service.undo(token)
+    expect(ids()).toEqual(['Any news?'])
+    expect(service.list({ kind: 'inbox' })[0]).toMatchObject({ unread: 1, remind: { fired: true } })
   })
 
   it('is only for what you sent, and is cancelled from the reader', async () => {
@@ -2496,6 +2621,22 @@ describe('settings', () => {
     expect(service.settings().batch.vip).toEqual(['ada@example.com'])
     service.editSenders('summary', ['ada@example.com'], true) // the Summary and straight through pull opposite ways
     expect(service.settings().batch.vip).toEqual([])
+  })
+
+  // Each list keeps 200 senders. Blocking a 201st showed "Blocked" and kept nothing: the list was
+  // cut back to its first 200, so the newest went, and their mail went on arriving.
+  it('says so when a list of senders is full, rather than dropping the one added', () => {
+    for (const list of ['blocked', 'muted', 'imagesFrom', 'vip', 'summary'] as const) {
+      service.editSenders(list, Array.from({ length: 200 }, (_, i) => `sender${i}@shop.example`), true)
+      expect(() => service.editSenders(list, ['pest@example.com'], true)).toThrow('200 at most.')
+      expect(() => service.editSenders(list, ['sender5@shop.example'], true)).not.toThrow() // already there
+      const kept = list === 'vip' ? service.settings().batch.vip : list === 'summary' ? service.settings().summary.senders : service.settings()[list]
+      expect(kept).toHaveLength(200)
+      service.editSenders(list, ['sender0@shop.example'], false)
+      service.editSenders(list, ['pest@example.com'], true)
+      const now = list === 'vip' ? service.settings().batch.vip : list === 'summary' ? service.settings().summary.senders : service.settings()[list]
+      expect(now).toContain('pest@example.com')
+    }
   })
 
   it('saves one account\'s identity without touching another\'s, and never one for an account that has gone', async () => {
