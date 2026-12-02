@@ -1006,9 +1006,18 @@ describe('snoozing', () => {
     expect(ids()).toEqual(['Newer'])
     expect(service.list({ kind: 'snoozed' }).map((r) => r.subject)).toEqual(['Later'])
     await later(3_600_000 + 1000)
-    expect(landed).toHaveBeenCalledWith(1)
+    expect(landed).toHaveBeenCalledTimes(1)
     expect(ids()).toEqual(['Later', 'Newer'])
     expect(service.list({ kind: 'snoozed' })).toEqual([])
+  })
+
+  // A snooze's end was told of as "xrnmail: 1 new message", though no new mail had come, and its
+  // notice didn't say which thread or open it: it read as a notice about nothing.
+  it('a thread back from its snooze is named on its notice, as one new message is', async () => {
+    const thread = ref('Later')
+    service.snooze([thread], clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    expect(landed).toHaveBeenCalledWith(1, { from: 'Ada Lovelace', subject: 'Later', ...thread })
   })
 
   it('a new reply wakes it early', async () => {
