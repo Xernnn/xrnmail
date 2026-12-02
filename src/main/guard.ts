@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { TRACKER } from '@shared/trackers'
 import { lookup } from 'node:dns/promises'
+import { startProxy } from './proxy'
 import { isSafeExternalUrl, pictureMayBeFetched } from './safe-url'
 
 /**
@@ -65,16 +66,19 @@ export function allowImages(contents: WebContents, allow: boolean): void {
 
 /** A picture in an email is a tracker until someone says otherwise, and the page never needs the
  *  network, so everything it asks for is refused here. Mail itself is fetched by the main process,
- *  which doesn't pass through this. */
-export function lockDownNetwork(options: { localPictures?: boolean; addresses?: (host: string) => Promise<string[]> } = {}): void {
+ *  which doesn't pass through this. A picture allowed is then fetched through the main process's
+ *  proxy, which connects only to an address it has checked (`proxy.ts`); until that's in place, none
+ *  is. Done once the proxy is. */
+export async function lockDownNetwork(options: { localPictures?: boolean; addresses?: (host: string) => Promise<string[]> } = {}): Promise<void> {
   const web = session.defaultSession
   const addresses = options.addresses ?? (async (host: string): Promise<string[]> => (await lookup(host, { all: true })).map((found) => found.address))
+  let proxied = false
   web.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (details, callback) => {
       const dev = devServerUrl()
       if (dev && details.url.startsWith(dev)) return callback({})
-      const allowed = details.webContentsId !== undefined && imagesAllowed.has(details.webContentsId)
+      const allowed = proxied && details.webContentsId !== undefined && imagesAllowed.has(details.webContentsId)
       // A known service's open-tracking address is refused even then, however the mail named it:
       // CSS has more ways to ask for a picture than the page can find and take out.
       if (!(allowed && details.resourceType === 'image') || TRACKER.test(details.url)) return callback({ cancel: true })
@@ -87,6 +91,12 @@ export function lockDownNetwork(options: { localPictures?: boolean; addresses?: 
   web.on('will-download', (event) => event.preventDefault())
   web.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   web.setPermissionCheckHandler(() => false)
+  const proxy = await startProxy({ addresses })
+  // Chromium sends this machine's own addresses past any proxy unless told not to: the UI tests'
+  // pictures and the dev server are on it, nothing a message names may be.
+  const ownMachine = options.localPictures || devServerUrl() ? '' : '<-loopback>'
+  await web.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${proxy.port}`, proxyBypassRules: ownMachine })
+  proxied = true
 }
 
 /** Every request must come from the app's own page, not a frame inside it. */

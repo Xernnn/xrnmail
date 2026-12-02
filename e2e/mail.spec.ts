@@ -644,6 +644,44 @@ test('a picture shown is never fetched from this laptop', async () => {
   }
 })
 
+// The name was looked up and checked, and then Chromium looked it up again to fetch it: a name that
+// answered a public address the first time and this laptop's the second got its request through.
+test('a picture whose name leads elsewhere once it has been checked is never fetched from this laptop', async () => {
+  const hits: string[] = []
+  const web: Server = createServer((request, response) => {
+    hits.push(request.url ?? '')
+    response.writeHead(200, { 'Content-Type': 'image/png' })
+    response.end(Buffer.from(PIXEL.split(',')[1] ?? '', 'base64'))
+  })
+  await new Promise<void>((resolve) => web.listen(0, '127.0.0.1', resolve))
+  const address = web.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  try {
+    // The app's lookup answers a public address, then this laptop's; Chromium's always answers this laptop's.
+    run = await launch({
+      localPictures: false,
+      addresses: { 'pictures.rebind.example': [['203.0.113.9'], ['127.0.0.1']] },
+      args: ['--host-resolver-rules=MAP pictures.rebind.example 127.0.0.1']
+    })
+    const { page, gmail } = run
+    const html = `<p>Look at this.</p><img src="http://pictures.rebind.example:${port}/status.png" width="20" height="20">`
+    gmail.add(rawMail({ subject: 'Your router', from: 'Mai Tran <mai@example.com>', html }), { arrived: earlier(3) })
+    await signIn(run)
+    await page.locator('.threads').getByText('Your router', { exact: true }).click()
+    await page.frameLocator('iframe.body-frame').getByText('Look at this.').waitFor()
+    await page.getByRole('button', { name: 'Show images' }).click()
+    await pause(1_500)
+    expect(hits).toEqual([])
+    await expect(page.getByText('1 picture couldn\'t load')).toBeVisible()
+    // Chromium looks up nothing a message names: the proxy does, this laptop's own addresses included.
+    const routes = await run.app.evaluate(({ session }, names) => Promise.all(names.map((name) => session.defaultSession.resolveProxy(name))),
+      [`http://pictures.rebind.example:${port}/status.png`, 'https://pictures.example/a.png', `http://127.0.0.1:${port}/status.png`])
+    expect(routes.every((route) => /^PROXY 127\.0\.0\.1:\d+$/.test(route)), routes.join(', ')).toBe(true)
+  } finally {
+    web.close()
+  }
+})
+
 // Pictures were one switch for the whole app: the main window moving on to another thread turned
 // them off in a thread open in a window of its own, so its Try again was refused every time.
 test('a thread in a window of its own keeps its pictures when the main window moves on', async () => {

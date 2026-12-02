@@ -1,8 +1,12 @@
 import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 type Listener = (details: { url: string; resourceType: string; webContentsId?: number }, callback: (answer: { cancel?: boolean }) => void) => void
-const requests = vi.hoisted(() => ({ listener: null as Listener | null }))
+const requests = vi.hoisted(() => {
+  let release = (): void => undefined
+  const held = new Promise<void>((resolve) => (release = resolve))
+  return { listener: null as Listener | null, proxy: null as Electron.ProxyConfig | null, held, release: () => release() }
+})
 
 vi.mock('electron', () => ({
   app: { isPackaged: true },
@@ -11,6 +15,11 @@ vi.mock('electron', () => ({
   session: {
     defaultSession: {
       webRequest: { onBeforeRequest: (_filter: unknown, listener: Listener) => void (requests.listener = listener) },
+      // Held until the first test has seen what's let through before the proxy is in place.
+      setProxy: async (config: Electron.ProxyConfig) => {
+        await requests.held
+        requests.proxy = config
+      },
       on: () => undefined,
       setPermissionRequestHandler: () => undefined,
       setPermissionCheckHandler: () => undefined
@@ -30,14 +39,35 @@ const page = (id: number): Electron.WebContents => new Page(id) as unknown as El
 
 /** Names as the tests' own DNS has them: every one on the internet but these. */
 const NAMES: Record<string, string[]> = { 'router.example': ['192.168.1.1'], 'split.example': ['203.0.113.9', '10.0.0.7'], 'nowhere.example': [] }
-lockDownNetwork({ addresses: async (host) => NAMES[host] ?? ['203.0.113.7'] })
+const lockedDown = lockDownNetwork({ addresses: async (host) => NAMES[host] ?? ['203.0.113.7'] })
 
 /** Whether a picture asked for by the page [from] gets through. */
 async function let_through(from: number, resourceType = 'image', url = 'https://pictures.example/a.png'): Promise<boolean> {
   return new Promise((resolve) => requests.listener?.({ url, resourceType, webContentsId: from }, (answer) => resolve(answer.cancel === false)))
 }
 
+// Checked here, then looked up again by Chromium to be fetched: a name answering a public address
+// first and 127.0.0.1 next got through. Fetched through the proxy, a name is looked up once.
+describe('pictures before the proxy is in place', () => {
+  it('are refused, and then go through it, as this laptop\'s own addresses do', async () => {
+    const own = page(7)
+    allowImages(own, true)
+    expect(requests.proxy).toBeNull()
+    expect(await let_through(7)).toBe(false)
+    requests.release()
+    await lockedDown
+    expect(requests.proxy).toMatchObject({ mode: 'fixed_servers', proxyRules: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), proxyBypassRules: '<-loopback>' })
+    expect(await let_through(7)).toBe(true)
+    allowImages(own, false)
+  })
+})
+
 describe('pictures in mail', () => {
+  beforeAll(async () => {
+    requests.release()
+    await lockedDown
+  })
+
   // With one switch for the whole app, the main window moving on to another thread turned pictures
   // off in a thread open in a window of its own, and Try again there could never fetch them.
   it('are let through for the window whose person asked, and that window alone', async () => {
