@@ -2443,9 +2443,10 @@ export class MailService {
       const draft = due()
       if (!draft) return null
       // Nothing has left. A lost connection or a keyring not open yet can wait; a sign-in that's gone
-      // needs the person.
+      // needs the person. A password the server refused waits for Sign in again, and says so.
       const gone = (e as Error).message === SECRET_GONE || e instanceof SignInExpired
-      const waiting = (e as Error).message === KEYRING_SHUT ? 'Waiting for the system keyring.' : 'Waiting for a connection.'
+      const waiting = e instanceof LoginRefused ? e.message
+        : (e as Error).message === KEYRING_SHUT ? 'Waiting for the system keyring.' : 'Waiting for a connection.'
       this.store.saveDraft(gone
         ? { ...draft, state: 'failed', sendAt: null, error: describeFailure(e) }
         : { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: waiting })
