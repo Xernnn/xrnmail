@@ -2529,6 +2529,29 @@ describe('notices off for an account', () => {
 })
 
 describe('settings', () => {
+  // They were read and parsed again each time they were asked for, about five times for every
+  // message stored: with a signature holding a 2 MB picture, 200 messages took 1.6 s more.
+  it('are read again only once what is stored has changed', async () => {
+    await signedIn()
+    const picture = `<img src="data:image/png;base64,${'A'.repeat(2_000_000)}">`
+    service.saveProfile({ signatures: [{ id: 'logo', name: 'Logo', html: picture, text: '' }], signatureFor: { [ME]: 'logo' } })
+    for (let i = 0; i < 20; i++) gmail.add(rawMail({ subject: `Note ${i}`, from: 'Mai Tran <mai@example.com>', text: 'Hi' }), { arrived: new Date(clock - 60_000) })
+    const parse = vi.spyOn(JSON, 'parse')
+    const readWhole = (): number => parse.mock.calls.filter(([text]) => typeof text === 'string' && text.length > 1_000_000).length
+    try {
+      await service.syncAll()
+      expect(service.list({ kind: 'inbox' }).filter((row) => row.subject.startsWith('Note '))).toHaveLength(20)
+      expect(readWhole()).toBe(1)
+      expect(service.settings()).toBe(service.settings())
+      service.saveProfile({ theme: 'dark' })
+      expect(service.settings().theme).toBe('dark')
+      expect(service.settings().signatures[0]?.html).toBe(picture)
+      expect(readWhole()).toBe(2)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
   it('ignores what the page has no business setting', () => {
     const before = service.settings()
     service.saveProfile({ swipeLeft: 'explode' as never, swipeRight: 'explode' as never })
