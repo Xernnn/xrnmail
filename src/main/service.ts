@@ -276,6 +276,30 @@ function migratedSignatures(identities: Record<string, Partial<Identity>>): Pick
   return { signatures, signatureFor, identities: Object.fromEntries(cleared) }
 }
 
+/** The settings as stored, made whole: what an older version saved gets what's been added since, and
+ *  text that can't be read gives the defaults. */
+function readSettings(stored: string | null): Settings {
+  try {
+    const saved = JSON.parse(stored ?? '{}') as Partial<Settings>
+    // "Compact" rows, from before the list counted lines, were rows with one line of the message.
+    const lines = saved.previewLines ?? ((saved as { density?: string }).density === 'compact' ? 1 : DEFAULT_SETTINGS.previewLines)
+    const batch = { ...DEFAULT_SETTINGS.batch, ...saved.batch }
+    // Saved before there was a switch: no times meant mail came as it arrived, and still does.
+    batch.live = saved.batch?.live === true || batch.times.length === 0
+    const signed = saved.signatures === undefined ? migratedSignatures(saved.identities ?? {}) : {}
+    const merged = { ...DEFAULT_SETTINGS, ...saved, ...signed, batch, previewLines: lines, summary: cleanSummary({ ...DEFAULT_SETTINGS.summary, ...saved.summary }) }
+    const filledIn = ([email, who]: [string, Partial<Identity>]): [string, Identity] =>
+      [email, { name: '', signature: '', aliases: [], color: '', notify: true, ...who }]
+    // A choice of sidebar entries saved before one of them existed gets it now, in its usual place.
+    return {
+      ...merged, sidebar: cleanSidebar(merged.sidebar), keys: isKeySet(merged.keys) ? merged.keys : 'edison', keyChanges: cleanAllChanges(merged.keyChanges),
+      identities: Object.fromEntries(Object.entries(merged.identities).map(filledIn))
+    }
+  } catch {
+    return DEFAULT_SETTINGS
+  }
+}
+
 export function cleanSummary(summary: Partial<SummarySettings>): SummarySettings {
   return {
     senders: cleanSenders(Array.isArray(summary.senders) ? summary.senders : []),
@@ -2545,26 +2569,17 @@ export class MailService {
     return gmailThreadUrl(email, thread)
   }
 
+  /** The settings read last, with the stored text they were read from. They're asked for several
+   *  times for each message stored, and a signature's pictures can make that text megabytes long, so
+   *  they're read again only once it has changed. Nothing changes them in place. */
+  private lastSettings: { from: string | null; settings: Settings } | null = null
+
   settings(): Settings {
-    try {
-      const saved = JSON.parse(this.store.meta('settings') ?? '{}') as Partial<Settings>
-      // "Compact" rows, from before the list counted lines, were rows with one line of the message.
-      const lines = saved.previewLines ?? ((saved as { density?: string }).density === 'compact' ? 1 : DEFAULT_SETTINGS.previewLines)
-      const batch = { ...DEFAULT_SETTINGS.batch, ...saved.batch }
-      // Saved before there was a switch: no times meant mail came as it arrived, and still does.
-      batch.live = saved.batch?.live === true || batch.times.length === 0
-      const signed = saved.signatures === undefined ? migratedSignatures(saved.identities ?? {}) : {}
-      const merged = { ...DEFAULT_SETTINGS, ...saved, ...signed, batch, previewLines: lines, summary: cleanSummary({ ...DEFAULT_SETTINGS.summary, ...saved.summary }) }
-      const filledIn = ([email, who]: [string, Partial<Identity>]): [string, Identity] =>
-        [email, { name: '', signature: '', aliases: [], color: '', notify: true, ...who }]
-      // A choice of sidebar entries saved before one of them existed gets it now, in its usual place.
-      return {
-        ...merged, sidebar: cleanSidebar(merged.sidebar), keys: isKeySet(merged.keys) ? merged.keys : 'edison', keyChanges: cleanAllChanges(merged.keyChanges),
-        identities: Object.fromEntries(Object.entries(merged.identities).map(filledIn))
-      }
-    } catch {
-      return DEFAULT_SETTINGS
-    }
+    const stored = this.store.meta('settings')
+    if (this.lastSettings && this.lastSettings.from === stored) return this.lastSettings.settings
+    const settings = readSettings(stored)
+    this.lastSettings = { from: stored, settings }
+    return settings
   }
 
   private saveSettings(settings: Settings): void {
