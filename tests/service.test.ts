@@ -2623,6 +2623,22 @@ describe('settings', () => {
     expect(service.settings().batch.vip).toEqual([])
   })
 
+  // Each list keeps 200 senders. Blocking a 201st showed "Blocked" and kept nothing: the list was
+  // cut back to its first 200, so the newest went, and their mail went on arriving.
+  it('says so when a list of senders is full, rather than dropping the one added', () => {
+    for (const list of ['blocked', 'muted', 'imagesFrom', 'vip', 'summary'] as const) {
+      service.editSenders(list, Array.from({ length: 200 }, (_, i) => `sender${i}@shop.example`), true)
+      expect(() => service.editSenders(list, ['pest@example.com'], true)).toThrow('200 at most.')
+      expect(() => service.editSenders(list, ['sender5@shop.example'], true)).not.toThrow() // already there
+      const kept = list === 'vip' ? service.settings().batch.vip : list === 'summary' ? service.settings().summary.senders : service.settings()[list]
+      expect(kept).toHaveLength(200)
+      service.editSenders(list, ['sender0@shop.example'], false)
+      service.editSenders(list, ['pest@example.com'], true)
+      const now = list === 'vip' ? service.settings().batch.vip : list === 'summary' ? service.settings().summary.senders : service.settings()[list]
+      expect(now).toContain('pest@example.com')
+    }
+  })
+
   it('saves one account\'s identity without touching another\'s, and never one for an account that has gone', async () => {
     await signedIn()
     const mine = { name: 'Me', signature: 'Regards', aliases: [], color: '', notify: true }
