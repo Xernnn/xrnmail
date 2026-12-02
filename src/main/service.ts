@@ -1298,8 +1298,13 @@ export class MailService {
       // An account whose notices are off tells nothing of what lands for it either.
       const silent = new Set(this.emails().filter((email) => settings.identities[email]?.notify === false))
       const told = (mail: (typeof landed)[number]): boolean => !mail.quiet && !isVip(mail.from, muted) && !silent.has(mail.account)
-      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + woken.filter((ref) => !silent.has(ref.account)).length + back
-      if (loud > 0) this.deps.landed?.(loud)
+      const awake = woken.filter((ref) => !silent.has(ref.account))
+      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + awake.length + back
+      // One thread back from its snooze, and nothing else: its notice names it, as one new message's
+      // does, and opens it. No new mail came, so "1 new message" would be a notice about nothing.
+      const only = loud === 1 && awake.length === 1 && awake[0] ? this.previewOf(awake[0], now) : undefined
+      if (only) this.deps.landed?.(1, only)
+      else if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
       const summary = summed.filter(told)
       if (summary.length > 0) this.deps.summarized?.(summary.length, unique(summary.map((mail) => mail.name || mail.from)))
@@ -1310,6 +1315,15 @@ export class MailService {
     await Promise.all(this.emails().map((email) => this.flush(email)))
     await this.sendDue()
     await Promise.all(this.emails().map((email) => this.pushDrafts(email)))
+  }
+
+  /** Who and what a thread is, for its notice: the newest message in it someone else wrote, or the
+   *  newest if it's all yours. */
+  private previewOf(ref: ThreadRef, now: number): Landed | undefined {
+    const messages = this.store.thread(ref.account, ref.thread, now)
+    const own = this.ownAddresses(ref.account)
+    const last = messages.filter((m) => !own.includes(m.from.address.toLowerCase())).at(-1) ?? messages.at(-1)
+    return last && { from: last.from.name || last.from.address, subject: last.subject, account: ref.account, thread: ref.thread }
   }
 
   private nextGroup(): number {
