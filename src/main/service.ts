@@ -1135,6 +1135,8 @@ export class MailService {
           if (mail.arrived <= holdFrom || binOf(mail.labels) > 0) return
           const current = this.settings() // a sender blocked or muted meanwhile counts
           if (isVip(mail.from.address, current.blocked)) return void blocked.push(id)
+          // Back from Trash or Spam, or moved back by another app: a new UID, but not new mail.
+          if (this.store.holdsElsewhere(email, id, mail)) return
           if (mail.from.address) senders.push(mail.from.address)
           // Where the rules left it: filed away, or read, it isn't news.
           const left = ruled ? this.store.visibleState(id) : null

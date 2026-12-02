@@ -362,6 +362,68 @@ describe('as it arrives', () => {
   })
 })
 
+// Mail moved back into the inbox, restored from Trash or Spam here or on another device, comes back
+// under a new UID, and was told of as new mail all over again: "1 new message" for last week's invoice.
+describe('mail moved back into the inbox', () => {
+  /** As another device moving a message to another folder: a new UID there, the same message. */
+  const moveOnServer = (server: FakeGmail, subject: string, from: string, to: string, labels: string[]): void => {
+    const source = server.box(from)
+    const mail = source.mails.find((m) => m.raw.toString('utf8').includes(`Subject: ${subject}\r\n`))
+    if (!mail) throw new Error(`no ${subject} in ${from}`)
+    source.mails = source.mails.filter((m) => m !== mail)
+    const target = server.box(to)
+    target.mails.push({ ...mail, uid: target.nextUid++, labels, modseq: ++server.modseq })
+  }
+  const inbox = (): string[] => service.list({ kind: 'inbox' }).map((r) => r.subject)
+  const pass = async (): Promise<void> => {
+    clock += 60_000
+    await service.tick()
+    await service.syncAll()
+  }
+
+  it('on Gmail, from Trash or Spam, is back in the inbox and isn\'t told of again', async () => {
+    await signedIn()
+    service.saveBatch({ ...service.settings().batch, live: true })
+    gmail.add(rawMail({ subject: 'Invoice', from: 'Ada <ada@example.com>' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 30)
+    await pass()
+    expect(landed).toHaveBeenCalledTimes(1)
+    for (const away of ['[Gmail]/Trash', '[Gmail]/Spam']) {
+      moveOnServer(gmail, 'Invoice', '[Gmail]/All Mail', away, [])
+      await pass()
+      expect(inbox()).toEqual([])
+      moveOnServer(gmail, 'Invoice', away, '[Gmail]/All Mail', ['\\Inbox'])
+      await pass()
+      expect(inbox()).toEqual(['Invoice'])
+    }
+    // Thrown away and brought back before this laptop looked.
+    moveOnServer(gmail, 'Invoice', '[Gmail]/All Mail', '[Gmail]/Trash', [])
+    moveOnServer(gmail, 'Invoice', '[Gmail]/Trash', '[Gmail]/All Mail', ['\\Inbox'])
+    await pass()
+    expect(inbox()).toEqual(['Invoice'])
+    expect(landed).toHaveBeenCalledTimes(1)
+  })
+
+  it('elsewhere, found by its Message-ID, isn\'t told of again, while new mail still is', async () => {
+    await gmail.stop()
+    gmail = new FakeGmail({ plain: true })
+    port = await gmail.listen()
+    service = make()
+    await signedIn()
+    service.saveBatch({ ...service.settings().batch, live: true })
+    gmail.add(rawMail({ subject: 'Invoice', from: 'Ada <ada@example.com>' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 30)
+    await pass()
+    moveOnServer(gmail, 'Invoice', 'INBOX', 'Trash', [])
+    await pass()
+    moveOnServer(gmail, 'Invoice', 'Trash', 'INBOX', [])
+    gmail.add(rawMail({ subject: 'Lunch', from: 'Bao <bao@example.com>' }), { arrived: new Date(clock) })
+    await pass()
+    expect(inbox().sort()).toEqual(['Invoice', 'Lunch'])
+    expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ subject: 'Invoice' })], [1, expect.objectContaining({ subject: 'Lunch' })]])
+  })
+})
+
 describe('delivering early', () => {
   beforeEach(async () => {
     await signedIn()
