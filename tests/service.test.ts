@@ -1108,7 +1108,7 @@ describe('reminders', () => {
     expect(service.list({ kind: 'reminders' }).map((r) => [r.subject, r.remind])).toEqual([['Any news?', { at: clock + 3_600_000, fired: false }]])
     service = make() // and it survives a restart
     await later(3_600_000 + 1000)
-    expect(landed).toHaveBeenCalledWith(1)
+    expect(landed).toHaveBeenCalledTimes(1)
     expect(ids()).toEqual(['Any news?', 'Newer'])
     const [back] = service.list({ kind: 'inbox' })
     expect(back).toMatchObject({ unread: 1, remind: { fired: true } })
@@ -1142,6 +1142,16 @@ describe('reminders', () => {
     expect(service.list({ kind: 'reminders' })).toEqual([])
     await later(3_600_000)
     expect(ids()).toEqual([]) // nothing came back: Ada's reply waits for the next delivery, as any mail does
+  })
+
+  // A reminder coming back was told of as "xrnmail: 1 new message", though nothing new had come,
+  // and its notice didn't say which thread or open it.
+  it('a thread back from its reminder is named on its notice, as one new message is', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    const thread = ref('Any news?')
+    expect(landed).toHaveBeenCalledWith(1, { from: 'Me', subject: 'Any news?', ...thread })
   })
 
   // A reminder that came due while the laptop was off or asleep was told of as "1 new message" at

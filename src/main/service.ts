@@ -1304,12 +1304,12 @@ export class MailService {
       // A snooze or reminder whose time was more than BACK_TOLD_WITHIN_MS ago (the laptop was asleep
       // or off then) brings its thread back to the inbox without a notice: it isn't news by now.
       const recent = (back: { until: number }): boolean => now - back.until <= BACK_TOLD_WITHIN_MS
-      const awake = woken.filter((ref) => recent(ref) && !silent.has(ref.account))
-      const back = reminded.filter(recent).length
-      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + awake.length + back
-      // One thread back from its snooze, and nothing else: its notice names it, as one new message's
-      // does, and opens it. No new mail came, so "1 new message" would be a notice about nothing.
-      const only = loud === 1 && awake.length === 1 && awake[0] ? this.previewOf(awake[0], now) : undefined
+      const back = [...woken, ...reminded].filter((ref) => recent(ref) && !silent.has(ref.account))
+      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + back.length
+      // One thread back from its snooze or its reminder, and nothing else: its notice names it, as one
+      // new message's does, and opens it. No new mail came, so "1 new message" would be a notice
+      // about nothing.
+      const only = loud === 1 && back.length === 1 && back[0] ? this.previewOf(back[0], now) : undefined
       if (only) this.deps.landed?.(1, only)
       else if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
