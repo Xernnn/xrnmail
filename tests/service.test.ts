@@ -1038,6 +1038,31 @@ describe('snoozing', () => {
     expect(ids()).toEqual([])
   })
 
+  // Archiving or deleting a snoozed thread ends its snooze, and its Undo put the mail back but not
+  // the snooze: the thread was back in the inbox at once, for good, and the phone heard it had ended.
+  it('Undo of archiving it puts the snooze back, and the thread still comes back at its time', async () => {
+    const thread = ref('Later')
+    service.snooze([thread], clock + 3_600_000)
+    const token = service.act([thread], { kind: 'archive' })
+    expect(service.list({ kind: 'snoozed' })).toEqual([])
+    service.undo(token)
+    expect(ids()).toEqual([])
+    expect(service.list({ kind: 'snoozed' }).map((r) => r.subject)).toEqual(['Later'])
+    await later(3_600_000 + 1000)
+    expect(ids()).toEqual(['Later'])
+    expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).toEqual([])
+  })
+
+  it('a change Undo was too late for leaves the snooze ended', async () => {
+    const thread = ref('Later')
+    service.snooze([thread], clock + 3_600_000)
+    const token = service.act([thread], { kind: 'archive' })
+    await later(UNDO_MS + 1000)
+    await eventually(() => expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).not.toEqual([]))
+    service.undo(token)
+    expect(service.list({ kind: 'snoozed' })).toEqual([])
+  })
+
   // Every snooze whose time came was told of as "1 new message", whatever had become of its
   // thread since: one a reply had already brought back (told of as it came) rang again at the
   // snooze's old time, one archived on the phone or in Gmail itself rang though nothing came back,
@@ -1162,6 +1187,33 @@ describe('reminders', () => {
     await later(3_600_000 + 6 * 60_000)
     expect(landed).not.toHaveBeenCalled()
     expect(ids()).toEqual(['Any news?'])
+  })
+
+  // Deleting a thread ends its reminder, and Undo put the mail back without it.
+  it('Undo of deleting its thread puts the reminder back', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    const thread = ref('Any news?', { kind: 'sent' })
+    const token = service.act([thread], { kind: 'trash' })
+    expect(service.list({ kind: 'reminders' })).toEqual([])
+    service.undo(token)
+    expect(service.list({ kind: 'reminders' }).map((r) => r.subject)).toEqual(['Any news?'])
+    await later(3_600_000 + 1000)
+    expect(ids()).toEqual(['Any news?'])
+  })
+
+  // A thread in the inbox only because its reminder brought it back is archived by letting the
+  // reminder go, with nothing for the server; its Undo had nothing to put back, and the thread was gone.
+  it('Undo of archiving a thread its reminder brought back puts it back in the inbox', async () => {
+    const { id } = await sentOne('Any news?')
+    service.remind(id, clock + 3_600_000)
+    await later(3_600_000 + 1000)
+    const thread = ref('Any news?')
+    const token = service.act([thread], { kind: 'archive' })
+    expect(ids()).toEqual([])
+    service.undo(token)
+    expect(ids()).toEqual(['Any news?'])
+    expect(service.list({ kind: 'inbox' })[0]).toMatchObject({ unread: 1, remind: { fired: true } })
   })
 
   it('is only for what you sent, and is cancelled from the reader', async () => {

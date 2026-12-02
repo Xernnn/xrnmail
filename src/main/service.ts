@@ -29,7 +29,7 @@ import { describeSendFailure, NeverLeft, Unmade, type MailSender } from './sende
 import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
-import type { DraftCopy, DraftLink, Located, MessageDetail, PendingAction, Store } from './store'
+import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store } from './store'
 import { syncAccount, type Ruled } from './sync'
 import { Refused, type MailWriter, type Moved } from './writer'
 import { batchSettings, identity as checkedIdentity, profile, summarySettings, texts } from './checks'
@@ -381,6 +381,15 @@ const SNIPPET_STEP = 50
  *  phone marking thirty messages read) is one sync. */
 export const WATCH_SETTLE_MS = 750
 
+/** One account's snoozes and reminders that a change ended, and whether it queued anything for the
+ *  server: archiving a thread that's in the inbox only because a reminder brought it back doesn't. */
+interface Ended {
+  account: string
+  queued: boolean
+  snoozes: (ThreadRef & { at: number; until: number })[]
+  reminders: { ref: ThreadRef; reminder: KeptReminder }[]
+}
+
 /** One account's watch on its inbox, from the moment it starts signing in. */
 interface Watch {
   stopped: boolean
@@ -437,6 +446,9 @@ export class MailService {
   private copyRefusals = new Map<number, number>()
   /** Drafts thrown away while Undo lasts: when each goes for good, and how it was. */
   private discarding = new Map<number, { at: number; was: Draft }>()
+  /** The snoozes and reminders a change ended, by its Undo's number, for Undo to put back with the
+   *  mail: each account's, whether it queued anything for the server, and until when it's kept. */
+  private ended = new Map<number, { until: number; accounts: Ended[] }>()
   /** Drafts on the server too big to bring here, so they aren't fetched again each pass. */
   private tooBig = new Set<string>()
   /** Searches of the servers, for mail from before the keeping window. */
@@ -1370,9 +1382,7 @@ export class MailService {
         return action.kind === 'archive' && this.store.reminder(ref)?.fired && !found.some((s) => s.labels.includes(INBOX)) ? [] : found
       })
       this.change(email, states, action, group, wait)
-      if (endsSnooze(action)) mine.forEach((ref) => this.store.unsnooze(ref))
-      if (endsSnooze(action)) mine.forEach((ref) => this.store.unremind(ref))
-      if (endsSnooze(action)) this.sharing.changedHere()
+      if (endsSnooze(action)) this.endSnoozes(group, email, mine, states.length > 0, now + wait)
       if (action.kind === 'read') mine.forEach((ref) => this.store.seeReminder(ref))
     }
     return group
@@ -1381,15 +1391,68 @@ export class MailService {
   /** A change already on its way to the server can't be called back: put back here, the server
    *  would make it anyway, and the mail would show where the server no longer has it. */
   undo(token: number): void {
+    const restored = new Set<string>()
+    const late = new Set<string>()
     for (const item of this.store.actionsInGroup(token)) {
       if (this.underWay.has(item.id)) {
         this.note(item.account, 'Too late to undo')
+        late.add(item.account)
         continue
       }
       this.store.restoreMail(item.before)
       this.store.finishAction(item.id)
+      restored.add(item.account)
     }
+    this.snoozesBack(token, (ended) => !late.has(ended.account) && (restored.has(ended.account) || !ended.queued))
     this.deps.changed()
+  }
+
+  /** Archiving, deleting or moving a thread ends its snooze and its reminder. What they were is kept
+   *  while Undo lasts, so Undo puts them back with the mail: undone, a snoozed thread went back to
+   *  the inbox for good, and one waiting on a reminder lost it. */
+  private endSnoozes(group: number, email: string, refs: ThreadRef[], queued: boolean, due: number): void {
+    const now = this.deps.now()
+    for (const [token, kept] of this.ended) if (kept.until < now) this.ended.delete(token)
+    const snoozes = refs.flatMap((ref) => {
+      const snooze = this.store.snoozeOf(ref)
+      return snooze ? [{ ...ref, ...snooze }] : []
+    })
+    const reminders = refs.flatMap((ref) => {
+      const reminder = this.store.reminderRow(ref)
+      return reminder ? [{ ref, reminder }] : []
+    })
+    if (snoozes.length + reminders.length > 0) {
+      const kept = this.ended.get(group) ?? { until: 0, accounts: [] }
+      kept.until = Math.max(kept.until, due + RETRY_MS)
+      kept.accounts.push({ account: email, queued, snoozes, reminders })
+      this.ended.set(group, kept)
+    }
+    refs.forEach((ref) => this.store.unsnooze(ref))
+    refs.forEach((ref) => this.store.unremind(ref))
+    this.sharing.changedHere()
+  }
+
+  /** The snoozes and reminders [token] ended, put back for the accounts [back] says, unless a new
+   *  one was set meanwhile. A snooze whose time has passed meanwhile stays ended. */
+  private snoozesBack(token: number, back: (ended: Ended) => boolean): void {
+    const kept = this.ended.get(token)
+    if (!kept) return
+    this.ended.delete(token)
+    const now = this.deps.now()
+    let any = false
+    for (const ended of kept.accounts.filter(back)) {
+      for (const { at, until, ...ref } of ended.snoozes) {
+        if (until <= now || this.store.snoozeOf(ref)) continue
+        this.store.snooze(ref, at, until)
+        any = true
+      }
+      for (const { ref, reminder } of ended.reminders) {
+        if (this.store.reminderRow(ref)) continue
+        this.store.putReminderBack(ref, reminder)
+        any = true
+      }
+    }
+    if (any) this.sharing.changedHere()
   }
 
   /** At most one waits behind the one running, so a change made as a flush finishes isn't left for
