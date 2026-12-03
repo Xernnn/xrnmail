@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   AlarmClockOff, ArrowLeft, Ban, Bell, BellOff, BellRing, Check, ChevronDown, Clock, DollarSign, Download, ExternalLink, FileCode,
-  Filter, Flag, FolderInput, Forward, Hourglass, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Plane, Printer, Reply, SquareArrowOutUpRight,
+  Filter, Flag, FolderInput, Forward, Hourglass, Inbox, ListFilter, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Plane, Printer, Reply, SquareArrowOutUpRight,
   ReplyAll, Tag, TextSearch, Ticket, Trash2, TriangleAlert, Truck, Undo2, Volume2, VolumeX, X, Zap, type LucideIcon
 } from 'lucide-react'
 import { hasMatch } from '@shared/find'
@@ -153,6 +153,8 @@ function Message(props: {
   trust(address: string): void
   /** Your own message: its thread comes back at [at] if nobody else writes. */
   remind(message: number, at: number): void
+  /** A rule made from it, opened in Settings › Rules. */
+  makeRule?: (message: MessageView) => void
 }): ReactNode {
   const { message: m, open, leaving, bins, own, settings, toggle, onPeek, say, rsvp } = props
   const [menu, setMenu] = useState(false)
@@ -225,6 +227,11 @@ function Message(props: {
                 <button type="button" className="menu-item" onClick={() => { setMenu(false); setSource(true) }}>
                   <FileCode size={15} aria-hidden="true" /> View original
                 </button>
+                {props.makeRule && !mine && (
+                  <button type="button" className="menu-item" onClick={() => { setMenu(false); props.makeRule?.(m) }}>
+                    <ListFilter size={15} aria-hidden="true" /> Rule from this…
+                  </button>
+                )}
                 {mine && !props.file && (
                   <button type="button" className="menu-item" onClick={() => { setMenu(false); setReminding(true) }}>
                     <BellRing size={15} aria-hidden="true" /> Remind if no reply
@@ -324,6 +331,8 @@ export function Reader(props: {
   summarize(address: string, on: boolean): void
   /** A new message to an address. */
   write(address: string): void
+  /** A rule made from a message, opened in Settings › Rules. Not given in a window of its own. */
+  makeRule?: (message: MessageView) => void
   /** Searches for what's given. Not in a window of its own. */
   find?: (text: string) => void
   /** Counts each time the key for finding in the message is pressed. */
@@ -554,7 +563,7 @@ export function Reader(props: {
             <Message message={m} open={open.has(m.id)} leaving={m === leaving} bins={bins} own={own} noReply={props.file && !props.file.replies} file={Boolean(props.file)}
               settings={settings} account={account} actions={actions} straight={isStraight(m.from.address)}
               toggle={() => toggle(m.id)} onPeek={setPeek} say={props.say} rsvp={props.rsvp} reply={props.reply}
-              unsubscribe={props.unsubscribe} trust={props.trust} remind={props.remind} />
+              unsubscribe={props.unsubscribe} trust={props.trust} remind={props.remind} makeRule={props.file ? undefined : props.makeRule} />
           </div>
         ))}
       </div>
