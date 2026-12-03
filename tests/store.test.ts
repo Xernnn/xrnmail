@@ -514,3 +514,58 @@ describe('closing', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 })
+
+describe('a list', () => {
+  const NOW = new Date(2026, 10, 20, 12).getTime()
+  const MINUTE = 60_000
+  let uid = 1
+  const mail = (thread: string, over: Partial<StoredMail> = {}): StoredMail => ({
+    account: 'me@example.com', box: '@all', uid: uid++, thread, gmailId: '', messageId: `<${uid}@example.com>`,
+    subject: thread, from: { name: 'Ada', address: 'ada@example.com' }, to: [], cc: [], replyTo: [], references: '', unsubscribe: null,
+    arrived: NOW - uid * MINUTE, snippet: '', text: 'Hi', html: null, attachments: [], labels: ['\\Inbox'], seen: true, flagged: false,
+    truncated: false, size: 2_000, releaseAt: 0, summary: false, focused: true, facts: null, warnings: [], ...over
+  })
+  const file = (name: string): StoredMail['attachments'][number] => ({ name, type: 'application/pdf', size: 1_000 })
+
+  it('names each thread\'s people, first file and cards from its own mail only, held, hidden and binned mail left out', () => {
+    const store = new Store(':memory:')
+    store.addMail(mail('Plans', { arrived: NOW - 30 * MINUTE, from: { name: 'Bo', address: 'bo@example.com' }, attachments: [file('a.pdf'), file('b.pdf')] }))
+    store.addMail(mail('Plans', { arrived: NOW - 20 * MINUTE, from: { name: 'Ada', address: 'ADA@example.com' }, attachments: [file('c.pdf')] }))
+    store.addMail(mail('Plans', { arrived: NOW - 10 * MINUTE, from: { name: 'Ada again', address: 'ada@example.com' }, attachments: [file('d.pdf')] }))
+    store.addMail(mail('Plans', { arrived: NOW - 5 * MINUTE, from: { name: 'Held', address: 'held@example.com' }, releaseAt: NOW + 60 * MINUTE }))
+    store.addMail(mail('Plans', { arrived: NOW - 4 * MINUTE, from: { name: 'Draft', address: 'me@example.com' }, labels: ['\\Draft'] }))
+    store.addMail(mail('Plans', { arrived: NOW - 3 * MINUTE, from: { name: 'Binned', address: 'bin@example.com' }, labels: ['\\Trash'] }))
+    store.addMail(mail('Quiet', { arrived: NOW - 40 * MINUTE }))
+    const rows = store.list({ kind: 'all' }, NOW)
+    expect(rows.map((row) => [row.subject, row.people.map((p) => p.name), row.file, row.files, row.cards])).toEqual([
+      ['Plans', ['Bo', 'Ada'], 'a.pdf', 4, ['a.pdf', 'b.pdf', 'c.pdf']],
+      ['Quiet', ['Ada'], null, 0, []]
+    ])
+    expect(store.list({ kind: 'trash' }, NOW).map((row) => [row.subject, row.people.map((p) => p.name)])).toEqual([['Plans', ['Binned']]])
+    store.close()
+  })
+
+  // Every row read who was in its thread with a query of its own: a list scrolled to 1,000 threads
+  // took 1,002 queries, every time anything changed. Now it's the same few however long it is.
+  it('is read with the same few queries however many threads it has', () => {
+    const store = new Store(':memory:')
+    for (let i = 0; i < 300; i++) {
+      store.addMail(mail(`t${i}`, { attachments: i % 3 === 0 ? [file('a.pdf')] : [] }))
+      store.addMail(mail(`t${i}`, { from: { name: 'Bo', address: 'bo@example.com' } }))
+    }
+    const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    const queries = (limit: number, kind: 'inbox' | 'all' = 'inbox'): number => {
+      prepared.mockClear()
+      expect(store.list({ kind }, NOW, limit)).toHaveLength(Math.min(limit, 300))
+      return prepared.mock.calls.length
+    }
+    try {
+      expect(queries(10)).toBeLessThanOrEqual(3)
+      expect(queries(300)).toBe(queries(10))
+      expect(queries(1_000, 'all')).toBe(queries(10, 'all'))
+    } finally {
+      prepared.mockRestore()
+      store.close()
+    }
+  })
+})

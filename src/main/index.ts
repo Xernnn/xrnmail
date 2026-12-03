@@ -584,6 +584,7 @@ function register(service: MailService, avatars: Avatars): void {
   })
   handle('photos', () => service.accounts().map((a) => a.email).filter((email) => avatars.chosen(email)))
   handle('drafts', () => service.drafts())
+  handle('draft', (id: unknown) => service.draft(number(id)))
   handle('openThreadWindow', (account: unknown, thread: unknown, bins: unknown) =>
     showSolo({ kind: 'thread', account: text(account, 320), thread: text(thread, 64), bins: bins === true }))
   handle('openDraftWindow', (id: unknown) => showSolo({ kind: 'draft', id: number(id) }))
@@ -595,7 +596,7 @@ function register(service: MailService, avatars: Avatars): void {
   })
   handle('createFolder', (account: unknown, name: unknown) => service.createFolder(text(account, 320), text(name, 500)))
   handle('startDraft', (start: unknown) => service.startDraft(draftStart(start)))
-  handle('saveDraft', (id: unknown, edit: unknown) => service.saveDraft(number(id), draftEdit(edit)))
+  handle('saveDraft', (id: unknown, edit: unknown, base: unknown) => service.saveDraft(number(id), draftEdit(edit), base === undefined ? undefined : number(base)))
   // A page that goes, crashed or closed, lets go of the drafts its composers had open.
   const held = new Map<number, number[]>()
   handleFrom('holdDraft', (sender: Electron.WebContents, id: unknown, on: unknown) => {

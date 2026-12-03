@@ -7,7 +7,7 @@ import { plainName } from '@shared/names'
 import { hintFor, keyName, keysFor } from '@shared/keys'
 import { PICTURE_SIZES, sizeOf, styleFor, type PictureSize } from '@shared/picture-size'
 import { chipLabel, readRecipient, splitRecipients } from '@shared/recipients'
-import { INLINE_PICTURES, signatureFor, type AccountView, type Address, type Draft, type DraftEdit, type DraftFile, type Quote, type Settings, type Template, type ThreadRef } from '@shared/types'
+import { DRAFT_CHANGED, INLINE_PICTURES, signatureFor, type AccountView, type Address, type Draft, type DraftEdit, type DraftFile, type Quote, type Settings, type Template, type ThreadRef } from '@shared/types'
 import { Avatar } from './Common'
 import { fileSize, longTime, problem } from './format'
 import { MailBody, sanitize } from './MailBody'
@@ -282,6 +282,10 @@ export function Composer(props: {
   /** What the editor held when it opened. */
   const startText = useRef('')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** The draft's `updated` that the words here started from: as it opened, then as each save left it. */
+  const base = useRef(draft.updated)
+  /** Saves go one at a time, so each starts from where the one before left the draft. */
+  const saving = useRef<Promise<void>>(Promise.resolve())
   const gone = useRef(false)
   const ownDrag = useRef(false)
   /** The draft's pictures the editor shows, by the data: address each is shown with. */
@@ -308,20 +312,30 @@ export function Composer(props: {
   const latest = useRef(collect)
   latest.current = collect
 
-  const save = useCallback(async (): Promise<void> => {
+  /** Takes the words as they are when its turn comes, or as they were asked for once the editor has gone. */
+  const save = useCallback((): Promise<void> => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
-    if (gone.current) return
-    const edit = latest.current()
-    await window.mail.saveDraft(draft.id, edit)
-    setSaved(Boolean(edit.to || edit.subject || edit.text.trim()))
+    const asked = latest.current()
+    const turn = saving.current.catch(() => undefined).then(async () => {
+      if (gone.current) return
+      const edit = editor.current ? latest.current() : asked
+      base.current = await window.mail.saveDraft(draft.id, edit, base.current)
+      setSaved(Boolean(edit.to || edit.subject || edit.text.trim()))
+    })
+    saving.current = turn
+    return turn
   }, [draft.id])
 
   const soon = useCallback((): void => {
     if (timer.current) clearTimeout(timer.current)
     setSaved(false)
-    timer.current = setTimeout(() => void save(), SAVE_AFTER_MS)
+    timer.current = setTimeout(() => void save().catch((e: unknown) => setError(problem(e))), SAVE_AFTER_MS)
   }, [save])
+
+  /** A save turned down because the draft changed elsewhere since this opened. What's kept is that newer
+   *  version, which nothing here writes over: closing leaves it as it is. */
+  const changedElsewhere = (e: unknown): boolean => problem(e) === DRAFT_CHANGED
 
   useEffect(() => {
     const own = new Set(draft.files.flatMap((file) => (file.cid ? [`cid:${file.cid}`] : [])))
@@ -356,7 +370,7 @@ export function Composer(props: {
   }, [draft.id])
 
   useEffect(() => () => {
-    if (timer.current) void save()
+    if (timer.current) void save().catch(() => undefined)
   }, [save])
 
   const isEmpty = (edit: DraftEdit): boolean =>
@@ -389,7 +403,13 @@ export function Composer(props: {
       await window.mail.discardDraft(draft.id)
       return props.close(false)
     }
-    await save()
+    try {
+      await save()
+    } catch (e) {
+      if (!changedElsewhere(e)) throw e
+      gone.current = true
+      return props.close(false)
+    }
     gone.current = true
     props.close(true)
   }
@@ -422,7 +442,13 @@ export function Composer(props: {
   const discard = async (): Promise<void> => {
     const edit = collect()
     const worth = !isEmpty(edit) && !untouched(edit)
-    if (worth) await save() // what was typed just now is what Undo brings back
+    try {
+      if (worth) await save() // what was typed just now is what Undo brings back
+    } catch (e) {
+      if (!changedElsewhere(e)) throw e
+      gone.current = true
+      return props.close(false)
+    }
     gone.current = true
     await window.mail.discardDraft(draft.id, worth)
     props.close(false)

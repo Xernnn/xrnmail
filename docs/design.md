@@ -223,6 +223,12 @@ lost, and a change made in one place only is taken as it is:
 - **Open in a composer:** what the server says leaves it alone until the composer lets it go
   (`holdDraft`, released when its page goes, however it goes). A composer would otherwise be editing
   a draft that had been deleted under it, or write its own words over the other device's.
+- **Opened from Drafts**, a draft is read as it's kept at that moment (`draft`), never from the
+  list's copy, which catches up 150 ms after a change. Each save names the version its words started
+  from (the draft's `updated` as the composer opened it, then as its last save left it), and a save
+  from an older version is turned down ("This draft changed elsewhere after it was opened."), so no
+  composer writes old words over newer ones. A composer's saves go one at a time, and every save moves
+  `updated` on, even within a millisecond.
 
 Draft ids are never given out twice (`AUTOINCREMENT`), since drafts now come and go behind the page's
 back and a page holding an old id would otherwise mean a new draft by it.
@@ -725,6 +731,10 @@ encrypted. Full-disk encryption covers that.
 `MIGRATIONS` in `store.ts` lists every change to the file in order, and `PRAGMA user_version` records how
 far a file has come, so an update upgrades whatever's there. Shipped entries are never edited: a change
 is a new entry. The `search` table is kept in step by hand, with no triggers.
+
+A list is read with the same few queries however long it is (`threadRows`): one for its threads in
+order, and one for who's in all of them and what they have attached (`whoAndWhat`), never one per
+row. It's read again on every change, 200 rows at first and 200 more as it's scrolled.
 
 ## xrnhub
 

@@ -453,6 +453,9 @@ export interface Quote {
 
 export type DraftState = 'draft' | 'queued' | 'sending' | 'failed'
 
+/** A save from words that started before the draft's last change, which would write over it. */
+export const DRAFT_CHANGED = 'This draft changed elsewhere after it was opened.'
+
 export interface Draft {
   id: number
   account: string
@@ -629,6 +632,8 @@ export interface MailApi {
   saveAttachment(message: number, index: number): Promise<boolean>
   openAttachment(message: number, index: number): Promise<void>
   drafts(): Promise<Draft[]>
+  /** One draft as it's kept now, or null once it's gone. */
+  draft(id: number): Promise<Draft | null>
   /** Everything about where a message came from and how. Mail stored before this was kept has its
    *  headers read from the server, once. */
   details(message: number): Promise<MessageDetails>
@@ -667,7 +672,8 @@ export interface MailApi {
   /** A window of its own is about to close. It closes itself again once it's ready, and that time it does. */
   onLeaving(listener: () => void): () => void
   startDraft(start: DraftStart): Promise<Draft>
-  saveDraft(id: number, edit: DraftEdit): Promise<void>
+  /** [base] is the `updated` the words started from; the answer is the next save's. */
+  saveDraft(id: number, edit: DraftEdit, base?: number): Promise<number>
   /** A composer has this draft open, or has let it go. While one has, what the server says about the
    *  draft leaves it as it is here. */
   holdDraft(id: number, on: boolean): Promise<void>
