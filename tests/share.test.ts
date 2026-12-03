@@ -222,6 +222,37 @@ describe('sharing with the phone', () => {
     expect(service.accounts().map((a) => [a.email, a.inAllInboxes])).toEqual([[ME, false], [SECOND, true]])
   })
 
+  // Unsubscribed has no limit here, yet the phone's change to it was cut to its first 200 as it came
+  // in, and this laptop's next write sent those 200 back: the merge took the rest off both devices,
+  // and they came back into Subscriptions. Every other list of senders was cut the same way once a
+  // merge of both devices' additions took it past 200.
+  it('keeps a list of senders over 200 whole, here and on the phone, whatever either side changes', async () => {
+    const many = (count: number, from: number, domain: string): string[] => Array.from({ length: count }, (_, i) => `news${from + i}@${domain}`)
+    store.setMeta('settings', JSON.stringify({ ...service.settings(), unsubscribed: many(250, 0, 'shop.example'), blocked: many(190, 0, 'spam.example') }))
+    await service.syncAll()
+    await eventually(async () => expect(((await settingsOn())['unsubscribed'] as string[]).length).toBe(250))
+
+    await phoneWrites((doc) => {
+      const settings = doc['settings'] as JsonObject
+      return {
+        ...doc,
+        settings: {
+          ...settings,
+          unsubscribed: [...(settings['unsubscribed'] as string[]), 'late@shop.example'],
+          blocked: [...(settings['blocked'] as string[]), ...many(30, 190, 'spam.example')]
+        }
+      }
+    })
+    await service.syncAll()
+    await service.syncAll()
+    expect(service.settings().unsubscribed).toHaveLength(251)
+    expect(service.settings().blocked).toHaveLength(220)
+    const shared = await settingsOn()
+    expect([(shared['unsubscribed'] as string[]).length, (shared['blocked'] as string[]).length]).toEqual([251, 220])
+    // What's added here is still held to 200, as before.
+    expect(() => service.block('one.more@spam.example')).toThrow('200 at most. Take one off first.')
+  })
+
   it("the phone's change lands at once while the window is up", async () => {
     service.holdShare('window')
     await eventually(() => expect(asked.some((line) => line.startsWith('GET /state?wait='))).toBe(true))
