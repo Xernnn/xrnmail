@@ -253,6 +253,32 @@ describe('sharing with the phone', () => {
     expect(() => service.block('one.more@spam.example')).toThrow('200 at most. Take one off first.')
   })
 
+  // A list longer than the laptop would read (straight-through and the Summary 500, Unsubscribed
+  // 5,000) was turned down whole as it came in: this laptop kept its old one, which then went back
+  // up as a change of its own, taking the phone's additions off both devices.
+  it('takes a list of senders however long the phone sends it, and sends it back whole', async () => {
+    const many = (count: number, domain: string): string[] => Array.from({ length: count }, (_, i) => `news${i}@${domain}`)
+    await phoneWrites((doc) => {
+      const settings = doc['settings'] as JsonObject
+      return {
+        ...doc,
+        settings: {
+          ...settings,
+          unsubscribed: many(6000, 'shop.example'),
+          batch: { ...(settings['batch'] as JsonObject), vip: many(600, 'boss.example') },
+          summary: { ...(settings['summary'] as JsonObject), senders: many(600, 'digest.example') }
+        }
+      }
+    })
+    await service.syncAll()
+    await service.syncAll()
+    const here = service.settings()
+    expect([here.unsubscribed.length, here.batch.vip.length, here.summary.senders.length]).toEqual([6000, 600, 600])
+    const shared = await settingsOn()
+    expect([(shared['unsubscribed'] as string[]).length, ((shared['batch'] as JsonObject)['vip'] as string[]).length,
+      ((shared['summary'] as JsonObject)['senders'] as string[]).length]).toEqual([6000, 600, 600])
+  })
+
   it("the phone's change lands at once while the window is up", async () => {
     service.holdShare('window')
     await eventually(() => expect(asked.some((line) => line.startsWith('GET /state?wait='))).toBe(true))
