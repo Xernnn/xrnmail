@@ -246,11 +246,14 @@ const clamp = (value: number, low: number, high: number): number =>
 
 const unique = (items: string[]): string[] => [...new Set(items)]
 
-/** How many senders each list keeps, as the phone's do. */
+/** How many senders a list can be given here, as on the phone. A list that holds more, from both
+ *  devices' additions merged, keeps them all: one cut short here would be sent back cut, and the
+ *  merge would take what was cut off both devices. */
 const MOST_SENDERS = 200
 
+/** Addresses and @domains, trimmed, lower case and each once. Never one dropped for the count. */
 const cleanSenders = (senders: string[]): string[] =>
-  unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@'))).slice(0, MOST_SENDERS)
+  unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@')))
 
 /** SQL that leaves out rows whose [column] is one of [values], a `?` for each; nothing with none. */
 const notIn = (column: string, values: readonly string[]): string => (values.length > 0 ? ` AND ${column} NOT IN (${values.map(() => '?').join(', ')})` : '')
@@ -2759,8 +2762,9 @@ export class MailService {
     const settings = this.settings()
     const edited = (from: string[]): string[] => editedSenders(from, addresses, on)
     // A full list kept its first ones and let the newest go, so a sender blocked looked blocked and wasn't.
-    const kept = cleanSenders(edited(list === 'vip' ? settings.batch.vip : list === 'summary' ? settings.summary.senders : settings[list]))
-    if (on && cleanSenders(addresses).some((who) => !kept.includes(who))) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
+    const before = cleanSenders(list === 'vip' ? settings.batch.vip : list === 'summary' ? settings.summary.senders : settings[list])
+    const after = cleanSenders(edited(before))
+    if (on && after.length > MOST_SENDERS && after.length > before.length) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
     if (list === 'vip') return this.saveBatch({ vip: edited(settings.batch.vip) })
     if (list === 'summary') return this.saveSummary({ senders: edited(settings.summary.senders) })
     this.saveSettings({ ...settings, [list]: cleanSenders(edited(settings[list])) })
