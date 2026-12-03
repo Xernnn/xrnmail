@@ -24,7 +24,7 @@ const nameOf = (who: Address): string => plainName(who.name) || who.address || '
 const SYSTEM_SENDER = /^(?:mailer-daemon|postmaster)@/i
 
 export type ReplyKind = 'reply' | 'replyAll' | 'forward'
-export type Panel = 'snooze' | 'labels' | 'more' | null
+export type Panel = 'snooze' | 'labels' | 'move' | 'more' | null
 
 const FORWARDED = /^\s*(fwd?|tr|wg|rv|i)\s*:/i
 /** Threads longer than this show their ends, with the middle folded away. */
@@ -472,6 +472,13 @@ export function Reader(props: {
                 ? <LabelMenu labels={labels} active={active} right set={(label, add) => act({ kind: 'label', label, add })} close={() => setPanel(null)} />
                 : <FolderMenu folders={account?.folders ?? []} right close={() => setPanel(null)} pick={(to) => { setPanel(null); act({ kind: 'move', to }, `Moved to ${to}`) }} />)}
             </div>
+            {gmail && (
+              // Gmail's Move: the label, and out of the inbox.
+              <div className="anchor">
+                <IconButton icon={FolderInput} label="Move to" click={() => setPanel(panel === 'move' ? null : 'move')} />
+                {panel === 'move' && <FolderMenu folders={labels} right close={() => setPanel(null)} pick={(to) => { setPanel(null); act({ kind: 'move', to }, `Moved to ${to}`) }} />}
+              </div>
+            )}
             <div className="anchor">
               <IconButton icon={Clock} label="Snooze" hint={hint('snooze')} click={() => setPanel(panel === 'snooze' ? null : 'snooze')} />
               {panel === 'snooze' && <TimeMenu title="Snooze until" right pick={props.snooze} close={() => setPanel(null)} />}

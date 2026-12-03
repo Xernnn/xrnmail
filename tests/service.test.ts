@@ -825,6 +825,25 @@ describe('changing mail', () => {
     expect(gmail.writes().filter((c) => c.includes('STORE'))).toEqual([])
   })
 
+  // Move on Gmail put the label on (or rather, asked Gmail to move the mail into a folder it doesn't
+  // read, which it turned down) and the thread stayed in the inbox. On Gmail and in Edison, Move puts
+  // the label on and takes it out of the inbox, and one Undo takes both back.
+  it('Move on Gmail puts the label on and takes the thread out of the inbox, and Undo takes both back', async () => {
+    gmail.labels = ['Receipts']
+    await service.syncAll()
+    const moved = service.act([ref('One')], { kind: 'move', to: 'Receipts' })
+    expect(ids()).toEqual(['Two'])
+    expect(service.list({ kind: 'label', account: ME, label: 'Receipts' }).map((r) => r.subject)).toEqual(['One'])
+    service.undo(moved)
+    expect(ids().sort()).toEqual(['One', 'Two'])
+    service.act([ref('One')], { kind: 'move', to: 'Receipts' })
+    await later(UNDO_MS + 1000)
+    await eventually(() => expect(fakeMail('One').labels).toEqual(['Receipts']))
+    await service.syncAll()
+    expect(ids()).toEqual(['Two'])
+    expect(service.list({ kind: 'label', account: ME, label: 'Receipts' }).map((r) => r.subject)).toEqual(['One'])
+  })
+
   // "Labelled Receipts", "Marked as read" and "Moved to Inbox" offered Undo for changes that went to
   // Gmail at once, and only a change still waiting can be called back: Undo put the mail back here,
   // the server kept it as changed, and the next sync changed it here again.
