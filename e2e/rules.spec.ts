@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { rawMail } from '../tests/fake-gmail'
-import { launch, signIn, syncAndSettle, type Running } from './app'
+import { launch, ME, signIn, syncAndSettle, type Running } from './app'
 
 let run: Running
 
@@ -103,4 +103,44 @@ test('a rule is edited, moved and deleted in Settings, and a pattern that does n
   await settings.getByRole('group', { name: 'Edit rule' }).getByRole('button', { name: 'Delete' }).click()
   await page.locator('dialog.confirm', { hasText: 'Delete Second?' }).getByRole('button', { name: 'Delete' }).click()
   await expect(names).toHaveText(['Renamed'])
+})
+
+test('Rule from this… in a message\'s ⋮ opens a rule filled in from it, and saved, it holds for the next one like it', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Re: Weekly deals', from: 'Shop News <news@shop.example>', headers: ['List-Id: Shop deals <deals.shop.example>'] }), { arrived: earlier(3) })
+  await signIn(run)
+  const list = page.locator('.threads')
+  await list.getByText('Weekly deals').click()
+  await page.getByRole('button', { name: 'Message actions' }).click()
+  await page.getByRole('button', { name: 'Rule from this…' }).click()
+
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByRole('heading', { name: 'Rules', level: 2 })).toBeVisible()
+  const editor = settings.getByRole('group', { name: 'New rule' })
+  await expect(editor.getByLabel('Name')).toHaveValue('Shop News')
+  await expect(editor.getByLabel('Account')).toHaveValue(ME)
+  await expect(editor.getByLabel('Condition 1, field')).toHaveValue('from')
+  await expect(editor.getByLabel('Condition 1, test')).toHaveValue('is')
+  await expect(editor.getByLabel('Condition 1, value')).toHaveValue('news@shop.example')
+  await expect(editor.getByLabel('Condition 2, field')).toHaveValue('list')
+  await expect(editor.getByLabel('Condition 2, value')).toHaveValue('deals.shop.example')
+  await expect(editor.getByLabel('Condition 3, field')).toHaveValue('subject')
+  await expect(editor.getByLabel('Condition 3, value')).toHaveValue('Weekly deals')
+  await expect(editor.getByLabel('Action 1', { exact: true })).toHaveValue('archive')
+  // Newsletters' subjects change: the person takes it out, and saves.
+  await editor.getByRole('button', { name: 'Remove condition 3' }).click()
+  await editor.getByRole('button', { name: 'Save' }).click()
+  await expect(settings.getByRole('group', { name: 'Shop News' })).toBeVisible()
+  // Away from Rules and back, it's the list, not the rule again.
+  await settings.getByRole('button', { name: 'General', exact: true }).click()
+  await settings.getByRole('button', { name: 'Rules', exact: true }).click()
+  await expect(settings.getByRole('group', { name: 'New rule' })).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Done' }).click()
+
+  gmail.add(rawMail({ subject: 'Flash sale', from: 'Shop News <news@shop.example>', headers: ['List-Id: Shop deals <deals.shop.example>'] }))
+  await syncAndSettle(page)
+  const arrived = (): string[] | undefined => gmail.mails.find((m) => m.raw.toString().includes('Flash sale'))?.labels
+  await expect.poll(arrived, { timeout: 15_000 }).toEqual([])
+  await expect(list.getByText('Flash sale')).toHaveCount(0)
 })

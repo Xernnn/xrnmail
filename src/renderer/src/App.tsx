@@ -15,6 +15,7 @@ import { FolderMenu, IconButton, Popover, setLaterTimes, TimeMenu } from './Menu
 import { CantShow, Reader, type Panel, type ReplyKind } from './Reader'
 import { SettingsDialog, type Tab } from './Settings'
 import { follow, hintFor, keyList, keyName, keysFor, MODIFIERS, type KeyChanges, type KeyCommand, type KeySet, type Waiting } from '@shared/keys'
+import { ruleFrom, type RuleEdit } from '@shared/rules'
 import { cleanSidebar } from '@shared/sidebar'
 import { soloFrom } from '@shared/solo'
 import { COMPLETIONS } from '@shared/query'
@@ -135,6 +136,8 @@ export function App(): ReactNode {
   const [started, setStarted] = useState<Draft | null>(null)
   const [profile, setProfile] = useState<Settings | null>(null)
   const [settings, setSettings] = useState<Tab | null>(null)
+  /** A rule made from a message, for Settings › Rules to open with. */
+  const [ruleDraft, setRuleDraft] = useState<RuleEdit | undefined>(undefined)
   const [help, setHelp] = useState(false)
   const [panel, setPanel] = useState<Panel>(null)
   /** How often the key for finding in the open thread has been pressed. */
@@ -671,6 +674,18 @@ export function App(): ReactNode {
     }
   }
 
+  /** Gmail's "Filter messages like these": a rule filled in from the message, in Settings › Rules'
+   *  editor, to change and save or cancel there. */
+  const ruleFromMessage = async (message: MessageView): Promise<void> => {
+    try {
+      const { list } = await window.mail.details(message.id)
+      setRuleDraft(ruleFrom(message, list))
+      setSettings('rules')
+    } catch (error) {
+      say(problem(error))
+    }
+  }
+
   /** Muted, a thread is archived, and what lands in it from then on is archived too, unannounced.
    *  Undo unmutes it and gives the archive back. */
   const muteThreads = async (refs: ThreadRef[], on: boolean): Promise<void> => {
@@ -1161,6 +1176,7 @@ export function App(): ReactNode {
       trust={(address) => void trustImages(address)} straight={(address, on) => void straight(address, on)}
       forever={() => forever(open ? [open] : [])} pin={(on) => void pin(open ? [open] : [], on)} mute={(address, on) => void mute(address, on)}
       muteThread={(on) => void muteThreads(open ? [open] : [], on)}
+      makeRule={SOLO ? undefined : (message) => void ruleFromMessage(message)}
       summarize={(address, on) => void summarize([address], on)}
       write={(address) => void compose({ kind: 'new', account: open?.account, to: address })}
       find={SOLO ? undefined : (text) => {
@@ -1193,7 +1209,7 @@ export function App(): ReactNode {
       )}
       {help && <Help close={() => setHelp(false)} set={profile?.keys ?? 'edison'} changes={profile?.keyChanges[profile.keys]} />}
       {settings && (
-        <SettingsDialog accounts={accounts} version={version} tab={settings} ask={ask} close={() => setSettings(null)}
+        <SettingsDialog accounts={accounts} version={version} tab={settings} ask={ask} rule={ruleDraft} close={() => { setSettings(null); setRuleDraft(undefined) }}
           editMenu={SOLO ? undefined : () => { setSettings(null); setEditingMenu(true) }} />
       )}
       {question && <Confirm question={question} />}
