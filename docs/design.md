@@ -79,6 +79,13 @@ away.
   then the message is put back as it was and the sidebar says so.
 - Moves use `UID MOVE` where the server has it, and copy then delete where it doesn't. A service with no
   Archive or Trash folder gets one the first time it's needed.
+- On Gmail a label is where mail is moved to: Move puts the label on and archives, as one change for
+  Undo. Labels only labels.
+- Mail moved back into the inbox (from Trash or Spam, here or by another app) comes with a new UID,
+  and isn't told of as new: a pass reads the inbox, or All Mail, before the other folders and takes
+  out what's gone only after storing what's new, so the copy that left is still held. One the account
+  holds under another row (by Gmail's id within its thread, elsewhere by Message-ID) is stored
+  quietly; one brought back before its batch still lands with it.
 - On Gmail, mail brought back from Trash or Spam is moved to All Mail and labelled Inbox there, rather
   than moved to `INBOX`: All Mail is read and the server names the new UIDs there, so the row follows
   it and the thread is in the inbox at once, not only after the next sync.
@@ -238,7 +245,13 @@ that gets through ends them. A refused password isn't tried again this way: aski
 A sign-in turned away because the server is busy isn't a refused password, though imapflow marks
 any NO to LOGIN as one: RFC 5530's `[UNAVAILABLE]`, `[INUSE]`, `[LIMIT]` and `[SERVERBUG]`, and
 Gmail's "Too many simultaneous connections", are waited out like a lost connection, and so is an
-SMTP sign-in answered with a 4xx. Only that is read of what the server said; none of it is shown.
+SMTP sign-in answered with a 4xx. Gmail turning a sign-in away until the person signs in on its
+website (`[WEBALERT …] Web login required`, an [ALERT] to log in through the browser, or SMTP's
+534 5.7.14 with the same words) isn't one either: the password is right. The account says "Sign in
+to Gmail on the web." and nothing signs in for `WEB_SIGN_IN_WAIT_MS` (15 minutes, kept in the
+store); then a pass tries once, and one that gets through starts the watch again. A message waiting
+to go stays queued with the same words. Sign in again ends the wait at once. Only that is read of
+what the server said; none of it is shown.
 Anything else that gets through to the server (a change, a draft going up, a copy filed in Sent, a
 message sent, a watch opening) takes "Couldn't reach" away too; any other error waits for a pass.
 
@@ -394,6 +407,10 @@ fails, so it's heard with the window closed. It's two bell notes made from sine 
 `scripts/make-chime.mjs`, so no one else's recording is in the app, and it's unpacked from the archive
 with the icon so a player outside the app can read it. Only mail that's announced makes it: a muted
 sender's, an account with its notices off, and Other while only Focused is announced make none.
+Nor does any while the desktop's notification server is keeping quiet: the server is named by
+`GetServerInformation` and asked each time, `omarchy-shell notifications isDnd` for Omarchy's shell,
+`makoctl mode`, `dunstctl is-paused` or `swaync-client --get-dnd`. One it doesn't know, or that
+can't be asked, doesn't stop the chime.
 
 A snooze or reminder coming back is told of by the tick, from `wokenBetween` and `settleReminders`,
 which answer the threads with their times. One thread back and nothing else is named as one new
@@ -562,7 +579,13 @@ walls, and `e2e/mail.spec.ts` sends a hostile message through them.
    one sender at a time, but that only presses the same button for you: it goes through the same switch
    in the main process. The default is to ask. A sender's own load only on mail the account's server
    says is theirs, by DMARC or by a DKIM signature from their domain, since anyone can write their
-   address on a From line; the rest asks, as a stranger's does.
+   address on a From line; the rest asks, as a stranger's does. An image let through never reaches
+   this laptop, its network or the tailnet: the main process checks the name's addresses, and the
+   session sends every request through the main process's own proxy (`proxy.ts`, on 127.0.0.1,
+   loopback included), which looks the name up once, refuses it unless every address is on the
+   internet, and connects to one of those very addresses. Chromium looks nothing up itself, so a
+   name that answers a public address first and 127.0.0.1 next (DNS rebinding) gets nowhere. Until
+   the proxy is in place, no image is let through.
 5. Images that exist to report an open (invisible ones, and known tracking services) lose their `src`
    while DOMPurify cleans the message, so "Show images" can't set one off and a reply can't pass one on.
    It's done there, on the tree, because taking clean HTML apart and rebuilding it can undo the cleaning
@@ -754,7 +777,10 @@ merged it (the base). Its outline, schema 1:
 
 Merging is three-way, against the base, field by field: a field changed on one side takes that
 side's value; changed on both, the device merging takes its own. Lists of addresses merge as sets,
-so an address added on one device and another taken out on the other both stand; signatures merge
+so an address added on one device and another taken out on the other both stand. A list is never
+cut short on either device, since a missing address reads as one taken out: the limit of 200
+applies only to what's added on each device, and Unsubscribed has none; a list as long as 300,000
+(`MOST_LISTED`) is taken whole. Signatures merge
 by `id` and templates by `name`. An identity a device made up (no name and no aliases, only a
 colour, which is what the phone gives an account it adds) never beats one with either filled in,
 when the copy agreed before had none or a blank one too: the other side's wins whole. One cleared on
