@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { DraftFiles } from '@main/draft-files'
 import { MemorySecrets } from '@main/secrets'
 import { SmtpSender } from '@main/sender'
-import { describeFailure, MailService, SEND_FAILED, WATCH_SETTLE_MS, type ServiceDeps } from '@main/service'
+import { describeFailure, MailService, SEND_FAILED, WATCH_SETTLE_MS, WEB_SIGN_IN_WAIT_MS, type ServiceDeps } from '@main/service'
 import { ImapSource, ImapWatcher, type ImapTimeouts } from '@main/source'
 import { Store } from '@main/store'
 import { SyncLog } from '@main/sync-log'
@@ -317,6 +317,70 @@ describe('a password the server refuses', () => {
     clock += 61_000
     await service.tick()
     await eventually(() => expect(smtp.sent).toHaveLength(1))
+  })
+})
+
+// Gmail's [WEBALERT] (a sign-in it found unusual: a new network, a VPN's exit) was read as a refused
+// password: "Gmail refused this password.", and nothing signed in again until the same password,
+// which was right all along, was typed in again.
+describe('Gmail asking for a sign-in on its website first', () => {
+  const logins = (): number => gmail.commands.filter((line) => line === 'LOGIN').length
+  const WEB = 'Sign in to Gmail on the web.'
+
+  it('is told apart from a refused password', () => {
+    const login = (serverResponseCode?: string, responseText = ''): unknown => ({ authenticationFailed: true, responseStatus: 'NO', serverResponseCode, responseText })
+    expect(describeFailure(login('WEBALERT', 'Web login required.'), 'Gmail')).toBe(WEB)
+    expect(describeFailure(login('ALERT', 'Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)'), 'Gmail')).toBe(WEB)
+    expect(describeFailure(login('AUTHENTICATIONFAILED', 'Invalid credentials (Failure)'), 'Gmail')).toBe('Gmail refused this password.')
+  })
+
+  it('says so, signs in by nothing for a while, then goes on by itself once Gmail lets it in', async () => {
+    fakeTimers()
+    service.watchAll()
+    await eventually(() => expect(gmail.idling).toBe(1))
+    gmail.loginAnswer = 'NO [WEBALERT https://accounts.google.com/signin/continue?sarp=1&scc=1] Web login required.'
+    await service.reconnect()
+    await eventually(() => expect(error()).toBe(WEB))
+    await eventually(() => expect(service.accounts()[0]?.syncing).toBe(false))
+    const tried = logins()
+    const minutes = async (count: number): Promise<void> => {
+      for (let minute = 0; minute < count; minute++) {
+        await vi.advanceTimersByTimeAsync(60_000)
+        clock += 60_000
+        await service.syncAll()
+      }
+    }
+    await minutes(10)
+    expect(logins()).toBe(tried)
+    expect(error()).toBe(WEB)
+
+    gmail.loginAnswer = null // signed in on the web
+    await minutes(6)
+    await eventually(() => expect(error()).toBeNull())
+    await eventually(() => expect(gmail.idling).toBe(1))
+    expect(logins() - tried).toBeLessThanOrEqual(3)
+  })
+
+  // Sending, Gmail says it as SMTP's 534 5.7.14, and the message was "Not sent" with "The mail
+  // server refused this password."
+  it('a message turned away for it waits, says why, and goes once Gmail lets it in', async () => {
+    const draft = await service.startDraft({ kind: 'new' })
+    service.saveDraft(draft.id, { account: ME, from: '', to: 'ada@example.com', cc: '', bcc: '', subject: 'Hi', html: '<p>Hello</p>', text: 'Hello', quote: null })
+    service.send(draft.id)
+    smtp.authAnswer = '534 5.7.14 Please log in via your web browser and then try again. Learn more at https://support.google.com/mail/answer/78754'
+    clock += 11_000
+    await service.tick()
+    expect(service.drafts()[0]).toMatchObject({ state: 'queued', error: WEB })
+    expect(error()).toBe(WEB)
+    smtp.authAnswer = null // signed in on the web
+    clock += 61_000
+    await service.tick()
+    expect(smtp.received).toBe(0) // still waiting, without trying
+    clock += WEB_SIGN_IN_WAIT_MS
+    await service.tick()
+    await eventually(() => expect(smtp.sent).toHaveLength(1))
+    await service.syncAll()
+    expect(error()).toBeNull()
   })
 })
 

@@ -135,6 +135,17 @@ async function addressesOf(host: string): Promise<string[]> {
   return (await dns.lookup(host, { all: true })).map((found) => found.address)
 }
 
+/** The UI tests' DNS for the names XRNMAIL_ADDRESSES lists: each lookup takes the next answer, and
+ *  the last one stays, as a name that answers one address and then another would. */
+function testAddresses(spec: string): (host: string) => Promise<string[]> {
+  const answers = JSON.parse(spec) as Record<string, string[][]>
+  return async (host) => {
+    const left = answers[host]
+    if (!left) return addressesOf(host)
+    return (left.length > 1 ? left.shift() : left[0]) ?? []
+  }
+}
+
 /** The UI tests' faces, from the files XRNMAIL_PICTURES names, so no test reaches the network. Each
  *  lookup is noted where a test can read it. */
 function testSources(spec: string): PictureSources {
@@ -795,7 +806,9 @@ app.on('second-instance', (_event, argv, from) => {
 app.on('window-all-closed', () => { if (quitting || !tray) app.quit() })
 
 void app.whenReady().then(() => {
-  lockDownNetwork({ localPictures: test['XRNMAIL_LOCAL_PICTURES'] === '1' })
+  const addresses = test['XRNMAIL_ADDRESSES'] ? testAddresses(test['XRNMAIL_ADDRESSES']) : addressesOf
+  // Pictures stay refused if the proxy can't start.
+  background(lockDownNetwork({ localPictures: test['XRNMAIL_LOCAL_PICTURES'] === '1', addresses }))
   const store = new Store(join(app.getPath('userData'), 'mail.sqlite'))
   clearOpened(store)
   const secrets: Secrets = test['XRNMAIL_TEST_SECRETS'] ? new MemorySecrets() : new KeyringSecrets(store)

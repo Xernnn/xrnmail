@@ -74,8 +74,23 @@ export function noticeArgs(preview: Preview, icon: string): string[] {
 /** Whether the server's answer to GetCapabilities, `(['actions', 'body', …],)`, has actions. */
 export const hasActions = (answer: string): boolean => /'actions'/.test(answer)
 
+/** The server's name from its answer to GetServerInformation, `('mako', 'emersion', '1.9', '1.2')`. */
+export const serverName = (answer: string): string => /^\('([^']*)'/.exec(answer.trim())?.[1] ?? ''
+
+/** How each notification server, by the name it gives, says whether it's been told to keep quiet (Do
+ *  Not Disturb): a program to ask, and what its answer means. The notices themselves are the
+ *  server's to hold back, but the chime is played here, so it asks first. */
+const QUIET: Record<string, { file: string; args: string[]; quiet(answer: string): boolean }> = {
+  // Omarchy's shell.
+  quickshell: { file: 'omarchy-shell', args: ['notifications', 'isDnd'], quiet: (answer) => answer.trim() === 'on' },
+  mako: { file: 'makoctl', args: ['mode'], quiet: (answer) => /^do-not-disturb$/m.test(answer) },
+  dunst: { file: 'dunstctl', args: ['is-paused'], quiet: (answer) => answer.trim() === 'true' },
+  SwayNotificationCenter: { file: 'swaync-client', args: ['--get-dnd'], quiet: (answer) => answer.trim() === 'true' }
+}
+
 export class Notices {
   private capabilities: { at: number; actions: boolean } | null = null
+  private server: { at: number; name: Promise<string> } | null = null
   private waiting: { stop(): void }[] = []
 
   constructor(private readonly deps: NoticeDeps) {}
@@ -107,9 +122,36 @@ export class Notices {
 
   private ring(): void {
     if (!this.deps.sound() || this.deps.platform !== 'linux') return
-    // PipeWire's player, or PulseAudio's where that's what there is.
-    this.deps.runner.run('pw-play', [this.deps.chime], 5_000).catch(() =>
-      this.deps.runner.run('paplay', [this.deps.chime], 5_000)).catch(() => undefined)
+    void this.keepingQuiet().then((quiet) => {
+      if (quiet) return
+      // PipeWire's player, or PulseAudio's where that's what there is.
+      return this.deps.runner.run('pw-play', [this.deps.chime], 5_000).catch(() =>
+        this.deps.runner.run('paplay', [this.deps.chime], 5_000))
+    }).catch(() => undefined)
+  }
+
+  /** Whether the notification server has been told to keep quiet, asked each time: it's switched by
+   *  hand. A server that isn't known here, or can't be asked, isn't keeping quiet. */
+  private async keepingQuiet(): Promise<boolean> {
+    const asking = QUIET[await this.serverName()]
+    if (!asking) return false
+    try {
+      return asking.quiet(await this.deps.runner.run(asking.file, asking.args, ASK_MS))
+    } catch {
+      return false
+    }
+  }
+
+  /** Which notification server is running, asked again once the last answer is old. */
+  private serverName(): Promise<string> {
+    const known = this.server
+    if (known && this.now() - known.at < CAPABILITIES_MS) return known.name
+    const name = this.deps.runner.run(GDBUS, [
+      'call', '--session', '--dest', 'org.freedesktop.Notifications', '--object-path', '/org/freedesktop/Notifications',
+      '--method', 'org.freedesktop.Notifications.GetServerInformation'
+    ], ASK_MS).then(serverName, () => '')
+    this.server = { at: this.now(), name }
+    return name
   }
 
   /** Whether the server shows actions, asked again once the last answer is old. */

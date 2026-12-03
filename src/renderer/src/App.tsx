@@ -856,10 +856,10 @@ export function App(): ReactNode {
     else if (target.kind === 'starred') void run(refs, { kind: 'star' })
     else if (target.kind === 'pinned') void pin(refs, true)
     else if (target.kind === 'label') {
+      // Dropped on a label, as on a folder, it moves there: on Gmail the label goes on and it leaves
+      // the inbox, as dragging does in Gmail.
       const mine = refs.filter((ref) => ref.account === target.account)
-      const labels = accounts?.find((a) => a.email === target.account)?.labels
-      if (labels) void run(mine, { kind: 'label', label: target.label, add: true }, `Labelled ${target.label}`)
-      else void run(mine, { kind: 'move', to: target.label }, `Moved to ${target.label}`)
+      void run(mine, { kind: 'move', to: target.label }, `Moved to ${target.label}`)
     }
   }
 

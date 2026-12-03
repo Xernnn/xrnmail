@@ -362,6 +362,68 @@ describe('as it arrives', () => {
   })
 })
 
+// Mail moved back into the inbox, restored from Trash or Spam here or on another device, comes back
+// under a new UID, and was told of as new mail all over again: "1 new message" for last week's invoice.
+describe('mail moved back into the inbox', () => {
+  /** As another device moving a message to another folder: a new UID there, the same message. */
+  const moveOnServer = (server: FakeGmail, subject: string, from: string, to: string, labels: string[]): void => {
+    const source = server.box(from)
+    const mail = source.mails.find((m) => m.raw.toString('utf8').includes(`Subject: ${subject}\r\n`))
+    if (!mail) throw new Error(`no ${subject} in ${from}`)
+    source.mails = source.mails.filter((m) => m !== mail)
+    const target = server.box(to)
+    target.mails.push({ ...mail, uid: target.nextUid++, labels, modseq: ++server.modseq })
+  }
+  const inbox = (): string[] => service.list({ kind: 'inbox' }).map((r) => r.subject)
+  const pass = async (): Promise<void> => {
+    clock += 60_000
+    await service.tick()
+    await service.syncAll()
+  }
+
+  it('on Gmail, from Trash or Spam, is back in the inbox and isn\'t told of again', async () => {
+    await signedIn()
+    service.saveBatch({ ...service.settings().batch, live: true })
+    gmail.add(rawMail({ subject: 'Invoice', from: 'Ada <ada@example.com>' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 30)
+    await pass()
+    expect(landed).toHaveBeenCalledTimes(1)
+    for (const away of ['[Gmail]/Trash', '[Gmail]/Spam']) {
+      moveOnServer(gmail, 'Invoice', '[Gmail]/All Mail', away, [])
+      await pass()
+      expect(inbox()).toEqual([])
+      moveOnServer(gmail, 'Invoice', away, '[Gmail]/All Mail', ['\\Inbox'])
+      await pass()
+      expect(inbox()).toEqual(['Invoice'])
+    }
+    // Thrown away and brought back before this laptop looked.
+    moveOnServer(gmail, 'Invoice', '[Gmail]/All Mail', '[Gmail]/Trash', [])
+    moveOnServer(gmail, 'Invoice', '[Gmail]/Trash', '[Gmail]/All Mail', ['\\Inbox'])
+    await pass()
+    expect(inbox()).toEqual(['Invoice'])
+    expect(landed).toHaveBeenCalledTimes(1)
+  })
+
+  it('elsewhere, found by its Message-ID, isn\'t told of again, while new mail still is', async () => {
+    await gmail.stop()
+    gmail = new FakeGmail({ plain: true })
+    port = await gmail.listen()
+    service = make()
+    await signedIn()
+    service.saveBatch({ ...service.settings().batch, live: true })
+    gmail.add(rawMail({ subject: 'Invoice', from: 'Ada <ada@example.com>' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 30)
+    await pass()
+    moveOnServer(gmail, 'Invoice', 'INBOX', 'Trash', [])
+    await pass()
+    moveOnServer(gmail, 'Invoice', 'Trash', 'INBOX', [])
+    gmail.add(rawMail({ subject: 'Lunch', from: 'Bao <bao@example.com>' }), { arrived: new Date(clock) })
+    await pass()
+    expect(inbox().sort()).toEqual(['Invoice', 'Lunch'])
+    expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ subject: 'Invoice' })], [1, expect.objectContaining({ subject: 'Lunch' })]])
+  })
+})
+
 describe('delivering early', () => {
   beforeEach(async () => {
     await signedIn()
@@ -761,6 +823,25 @@ describe('changing mail', () => {
     await later(UNDO_MS + 1000)
     expect(fakeMail('One').labels).toContain('\\Inbox')
     expect(gmail.writes().filter((c) => c.includes('STORE'))).toEqual([])
+  })
+
+  // Move on Gmail put the label on (or rather, asked Gmail to move the mail into a folder it doesn't
+  // read, which it turned down) and the thread stayed in the inbox. On Gmail and in Edison, Move puts
+  // the label on and takes it out of the inbox, and one Undo takes both back.
+  it('Move on Gmail puts the label on and takes the thread out of the inbox, and Undo takes both back', async () => {
+    gmail.labels = ['Receipts']
+    await service.syncAll()
+    const moved = service.act([ref('One')], { kind: 'move', to: 'Receipts' })
+    expect(ids()).toEqual(['Two'])
+    expect(service.list({ kind: 'label', account: ME, label: 'Receipts' }).map((r) => r.subject)).toEqual(['One'])
+    service.undo(moved)
+    expect(ids().sort()).toEqual(['One', 'Two'])
+    service.act([ref('One')], { kind: 'move', to: 'Receipts' })
+    await later(UNDO_MS + 1000)
+    await eventually(() => expect(fakeMail('One').labels).toEqual(['Receipts']))
+    await service.syncAll()
+    expect(ids()).toEqual(['Two'])
+    expect(service.list({ kind: 'label', account: ME, label: 'Receipts' }).map((r) => r.subject)).toEqual(['One'])
   })
 
   // "Labelled Receipts", "Marked as read" and "Moved to Inbox" offered Undo for changes that went to
@@ -2529,6 +2610,29 @@ describe('notices off for an account', () => {
 })
 
 describe('settings', () => {
+  // They were read and parsed again each time they were asked for, about five times for every
+  // message stored: with a signature holding a 2 MB picture, 200 messages took 1.6 s more.
+  it('are read again only once what is stored has changed', async () => {
+    await signedIn()
+    const picture = `<img src="data:image/png;base64,${'A'.repeat(2_000_000)}">`
+    service.saveProfile({ signatures: [{ id: 'logo', name: 'Logo', html: picture, text: '' }], signatureFor: { [ME]: 'logo' } })
+    for (let i = 0; i < 20; i++) gmail.add(rawMail({ subject: `Note ${i}`, from: 'Mai Tran <mai@example.com>', text: 'Hi' }), { arrived: new Date(clock - 60_000) })
+    const parse = vi.spyOn(JSON, 'parse')
+    const readWhole = (): number => parse.mock.calls.filter(([text]) => typeof text === 'string' && text.length > 1_000_000).length
+    try {
+      await service.syncAll()
+      expect(service.list({ kind: 'inbox' }).filter((row) => row.subject.startsWith('Note '))).toHaveLength(20)
+      expect(readWhole()).toBe(1)
+      expect(service.settings()).toBe(service.settings())
+      service.saveProfile({ theme: 'dark' })
+      expect(service.settings().theme).toBe('dark')
+      expect(service.settings().signatures[0]?.html).toBe(picture)
+      expect(readWhole()).toBe(2)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
   it('ignores what the page has no business setting', () => {
     const before = service.settings()
     service.saveProfile({ swipeLeft: 'explode' as never, swipeRight: 'explode' as never })
