@@ -2387,6 +2387,46 @@ test('on Gmail, Move to and dragging onto a label file the thread there, out of 
   await expect(threads.locator('.subject')).toHaveText(['Ticket', 'Invoice'])
 })
 
+test('muting a thread from the reader, a row\'s menu or m: it leaves the inbox, a reply goes straight to the archive, and is:muted finds it', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  const project = 7_200_000_000_000_000_001n
+  gmail.add(rawMail({ subject: 'Group project', from: 'Mai <mai@uni.example>' }), { arrived: earlier(3), thread: project })
+  gmail.add(rawMail({ subject: 'Lunch', from: 'Bo <bo@example.com>' }), { arrived: earlier(2) })
+  gmail.add(rawMail({ subject: 'Reply all storm', from: 'Cy <cy@example.com>' }), { arrived: earlier(1) })
+  await signIn(run)
+  await page.evaluate(() => window.mail.saveBatch({ live: true, times: [], vip: [], earlyPerDay: 1 }))
+  const threads = page.locator('.threads')
+  await threads.getByText('Group project').click()
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('button', { name: 'Mute thread' }).click()
+  await expect(page.getByText('Muted', { exact: true })).toBeVisible()
+  await expect(threads.locator('.subject')).toHaveText(['Reply all storm', 'Lunch'])
+  // A reply lands in the archive, not the inbox, and Gmail hears.
+  gmail.add(rawMail({ subject: 'Re: Group project', from: 'Cy <cy@uni.example>' }), { thread: project })
+  const labelsOf = (subject: string): string[] | undefined => gmail.mails.find((m) => m.raw.toString().includes(`Subject: ${subject}`))?.labels
+  await expect.poll(() => labelsOf('Re: Group project'), LONG).toEqual([])
+  await expect(threads.locator('.subject')).toHaveText(['Reply all storm', 'Lunch'])
+
+  // From a row's menu, and Undo gives it back.
+  await threads.getByText('Lunch').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Mute', exact: true }).click()
+  await expect(threads.locator('.subject')).toHaveText(['Reply all storm'])
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(threads.locator('.subject')).toHaveText(['Reply all storm', 'Lunch'])
+  // And with Gmail's key.
+  await threads.getByText('Reply all storm').click()
+  await page.keyboard.press('m')
+  await expect(threads.locator('.subject')).toHaveText(['Lunch'])
+
+  await page.getByLabel('Search').fill('is:muted')
+  await expect(threads.locator('.subject')).toHaveText(['Re: Group project', 'Reply all storm'])
+  await threads.getByText('Re: Group project').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Unmute' }).click()
+  await expect(threads.locator('.subject')).toHaveText(['Reply all storm'])
+  await expect.poll(() => labelsOf('Group project'), LONG).toEqual([]) // archived once Undo's time is up, and unmuting moves no mail back
+})
+
 test('pinning a thread from the reader, a row\'s menu and by dragging, and Pinned in the sidebar', async () => {
   run = await launch()
   const { page, gmail } = run

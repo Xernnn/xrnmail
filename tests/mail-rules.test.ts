@@ -255,6 +255,74 @@ describe('rules on new mail', () => {
   })
 })
 
+describe('a muted thread', () => {
+  const THREAD = 7_100_000_000_000_000_001n
+  const threadOf = (subject: string): string => service.list({ kind: 'search', text: subject }).find((r) => r.subject.endsWith(subject))?.thread ?? ''
+
+  it('leaves the inbox, and a reply in it is archived as it lands, unannounced, until it is unmuted', async () => {
+    gmail.add(rawMail({ subject: 'Group project', from: 'Mai <mai@uni.example>' }), { arrived: new Date(at(9, 30)), thread: THREAD })
+    await add(G, gmail)
+    const ref = { account: G, thread: threadOf('Group project') }
+    expect(ref.thread).toBe(String(THREAD))
+    service.mute([ref], true)
+    expect(service.list({ kind: 'inbox' })).toEqual([])
+    await flushed()
+    expect(found(gmail, 'Group project')?.labels).not.toContain('\\Inbox')
+
+    gmail.add(rawMail({ subject: 'Re: Group project', from: 'Bo <bo@uni.example>' }), { arrived: new Date(clock + 1000), thread: THREAD })
+    await arrives(gmail, rawMail({ subject: 'Lunch?', from: 'Mai <mai@example.com>' }))
+    expect(subjects(service.list({ kind: 'inbox' }))).toEqual(['Lunch?'])
+    expect(landed).toHaveBeenCalledTimes(1)
+    expect(landed).toHaveBeenCalledWith(1, expect.objectContaining({ subject: 'Lunch?' }))
+    await flushed()
+    expect(found(gmail, 'Re: Group project')?.labels).toEqual([])
+    // Archiving doesn't end it, and is:muted finds it.
+    expect(store.muteOf(ref)).toBe(at(10))
+    expect(service.list({ kind: 'search', text: 'is:muted' }).map((r) => r.subject)).toEqual(['Re: Group project'])
+    expect(service.thread(G, ref.thread).every((m) => m.muted)).toBe(true)
+
+    service.mute([ref], false)
+    gmail.add(rawMail({ subject: 'Re: Group project', text: 'Final draft', from: 'Bo <bo@uni.example>' }), { arrived: new Date(clock + 1000), thread: THREAD })
+    await arrives(gmail)
+    expect(service.list({ kind: 'inbox' }).map((r) => [r.subject, r.muted])).toEqual([['Re: Group project', false], ['Lunch?', false]])
+    expect(landed).toHaveBeenCalledTimes(2)
+  })
+
+  it("Undo of muting gives the archive back before the server hears, and a thread kept out of the inbox isn't archived again", async () => {
+    gmail.add(rawMail({ subject: 'Reply all storm' }), { arrived: new Date(at(9, 30)), thread: THREAD })
+    await add(G, gmail)
+    const ref = { account: G, thread: String(THREAD) }
+    const token = service.mute([ref], true)
+    expect(token).not.toBeNull()
+    service.undo(token ?? 0)
+    service.mute([ref], false)
+    await flushed()
+    expect(subjects(service.list({ kind: 'inbox' }))).toEqual(['Reply all storm'])
+    expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).toEqual([])
+    // Muted from search, once archived: nothing in the inbox, so nothing to archive or undo.
+    service.act([ref], { kind: 'archive' })
+    await flushed()
+    expect(service.mute([ref], true)).toBeNull()
+  })
+
+  it('on a server with folders, follows the thread by its references and moves the reply to Archive', async () => {
+    const yahoo = await serve(Y, { plain: true })
+    const first = rawMail({ subject: 'Study group', from: 'Mai <mai@uni.example>' })
+    const id = /Message-ID: (<[^>]+>)/.exec(first)?.[1] ?? ''
+    yahoo.add(first, { arrived: new Date(at(9, 30)) })
+    await add(Y, yahoo)
+    const [row] = service.list({ kind: 'inbox', account: Y })
+    service.mute([{ account: Y, thread: row?.thread ?? '' }], true)
+    await flushed()
+    await arrives(yahoo, rawMail({ subject: 'Re: Study group', headers: [`In-Reply-To: ${id}`, `References: ${id}`] }), rawMail({ subject: 'Other' }))
+    expect(subjects(service.list({ kind: 'inbox', account: Y }))).toEqual(['Other'])
+    await flushed()
+    expect(yahoo.box('INBOX').mails.map((m) => m.raw.toString().includes('Subject: Other'))).toEqual([true])
+    expect(yahoo.box('Archive').mails).toHaveLength(2)
+    expect(landed).toHaveBeenCalledWith(1, expect.objectContaining({ subject: 'Other' }))
+  })
+})
+
 describe('Apply now', () => {
   beforeEach(async () => {
     gmail.labels = ['Receipts']

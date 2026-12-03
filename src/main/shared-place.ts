@@ -41,17 +41,18 @@ function refOfKey(key: string): ThreadRef | null {
 
 /** The parts of a thread's entry that are kept in this laptop's store; any other part (one a newer
  *  phone shares) is left as it came. */
-const OWN_PARTS = ['snooze', 'reminder', 'pin']
+const OWN_PARTS = ['snooze', 'reminder', 'pin', 'mute']
 
 /** A day as `dayKey` writes it, from either device's way: "2026-11-06" is "2026-11-6". */
 const unpadded = (day: string): string => day.split('-').map((part) => (/^\d+$/.test(part) ? String(Number(part)) : part)).join('-')
 
 const snoozeJson = (s: { at: number; until: number } | null): Json | undefined => (s ? { until: s.until, at: s.at } : undefined)
+const muteJson = (at: number | null): Json | undefined => (at === null ? undefined : { at })
 const reminderJson = (r: { at: number; until: number; fired: boolean } | null): Json | undefined => (r ? { until: r.until, at: r.at, fired: r.fired } : undefined)
 
 /**
  * What this laptop holds of the shared document (docs/design.md, "Shared with the phone"): the
- * shared part of its settings, its threads' snoozes, reminders and pins, and the day's Deliver now.
+ * shared part of its settings, its threads' snoozes, reminders, pins and mutes, and the day's Deliver now.
  * Each comes laid over the copy last agreed with the server, so what this version doesn't know of
  * goes back as it came; and the identity or a thread of an account this laptop hasn't got is left
  * as the phone wrote it.
@@ -109,6 +110,7 @@ export class LaptopShare implements SharedPlace {
     for (const s of store.snoozes()) add(s, 'snooze', snoozeJson(s))
     for (const r of store.reminders()) add(r, 'reminder', reminderJson(r))
     for (const p of store.pins()) add(p, 'pin', p.at)
+    for (const m of store.mutes()) add(m, 'mute', muteJson(m.at))
     return Object.fromEntries(out)
   }
 
@@ -202,6 +204,13 @@ export class LaptopShare implements SharedPlace {
         const pin = get(next, 'pin')
         if (pin === undefined) store.unpin(ref)
         else if (integer(pin) !== null) store.setPin(ref, pin as number)
+        took = true
+      }
+      if (changed('mute') && same(muteJson(store.muteOf(ref)), get(then, 'mute'))) {
+        const mute = get(next, 'mute')
+        const at = integer(get(objectOr(mute), 'at'))
+        if (mute === undefined) store.unmute(ref)
+        else if (at !== null) store.setMute(ref, at)
         took = true
       }
     }

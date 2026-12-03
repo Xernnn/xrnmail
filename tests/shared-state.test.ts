@@ -139,6 +139,16 @@ describe("merging a thread's entry", () => {
     expect(threadsOf(merge(agreed, repinned, ended))).toEqual({ [key]: { pin: 70 } })
   })
 
+  it('merges a mute on its own like the other parts: changed on both sides the newer at wins, and a change beats an unmute it never saw', () => {
+    const base = threads('{"mute": {"at": 10}}')
+    expect(threadsOf(merge(base, threads('{"mute": {"at": 20}}'), threads('{"mute": {"at": 30}, "pin": 25}')))).toEqual({ [key]: { mute: { at: 30 }, pin: 25 } })
+    expect(threadsOf(merge(base, threads('{"mute": {"at": 40}}'), threads('{"mute": {"at": 30}}')))).toEqual({ [key]: { mute: { at: 40 } } })
+    // Unmuted on one side and left alone on the other: unmuted, and the snooze set there stays.
+    expect(threadsOf(merge(base, threads('{}'), threads('{"mute": {"at": 10}, "snooze": {"until": 900, "at": 50}}')))).toEqual({ [key]: { snooze: { until: 900, at: 50 } } })
+    // Unmuted on one side, muted again later on the other: muted.
+    expect(threadsOf(merge(base, doc(), threads('{"mute": {"at": 60}}')))).toEqual({ [key]: { mute: { at: 60 } } })
+  })
+
   it('ends one ended on one device and left alone on the other, and drops an entry with nothing left in it', () => {
     const base = threads('{"snooze": {"until": 100, "at": 10}}')
     expect(threadsOf(merge(base, doc(), base))).toEqual({})
