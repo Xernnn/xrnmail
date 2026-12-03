@@ -947,7 +947,7 @@ test('the reader: actions over the thread, Unsubscribe by a list\'s sender, Bloc
   await page.locator('.threads').getByText('Plain').click()
   const tools = page.getByRole('toolbar', { name: 'Thread' })
   const labels = await tools.getByRole('button').evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')))
-  expect(labels).toEqual(['Archive', 'Delete', 'Flag', 'Mark unread', 'Labels', 'Snooze', 'More', 'Open in a window'])
+  expect(labels).toEqual(['Archive', 'Delete', 'Flag', 'Mark unread', 'Labels', 'Move to', 'Snooze', 'More', 'Open in a window'])
   const message = page.locator('.message.open')
   await expect(message).toHaveCSS('border-top-width', '0px') // no card around a message
   await expect(message.getByText('To: me')).toBeVisible()
