@@ -32,7 +32,7 @@ import type { Failure } from './sync-log'
 import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store } from './store'
 import { syncAccount, type Ruled } from './sync'
 import { Refused, type MailWriter, type Moved } from './writer'
-import { batchSettings, identity as checkedIdentity, profile, summarySettings, texts } from './checks'
+import { batchSettings, identity as checkedIdentity, profile, MOST_LISTED, summarySettings, texts } from './checks'
 import { LaptopShare } from './shared-place'
 import { HttpSharedServer, type SharedServer } from './shared-server'
 import { blankIdentity, isObject, type JsonObject } from './shared-state'
@@ -2874,7 +2874,7 @@ export class MailService {
           next = { ...next, summary: cleanSummary({ ...next.summary, ...summarySettings(value) }) }
           retime = true
         } else if (key === 'unsubscribed') {
-          next = { ...next, unsubscribed: cleanSenders(texts(value, 5000, 320)) }
+          next = { ...next, unsubscribed: cleanSenders(texts(value, MOST_LISTED, 320)) }
         } else if (key === 'identities') {
           if (!isObject(value)) continue
           const identities: Record<string, Identity> = {}

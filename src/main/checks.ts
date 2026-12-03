@@ -17,6 +17,11 @@ export const number = (value: unknown): number => {
   return value
 }
 
+/** The most addresses a list of senders shared with the phone may hold here. The phone can send
+ *  any number, and one turned down whole leaves this laptop's older list, which then goes back up
+ *  as a change and takes the phone's additions off both. The home server's 8 MB copy holds fewer. */
+export const MOST_LISTED = 300_000
+
 export const texts = (value: unknown, max: number, each: number): string[] => {
   if (!Array.isArray(value) || value.length > max) throw new Error('Bad request')
   return value.map((item) => text(item, each))
@@ -28,7 +33,7 @@ export function batchSettings(value: unknown): Partial<BatchSettings> {
   const patch: Partial<BatchSettings> = {}
   if (b['live'] !== undefined) patch.live = b['live'] === true
   if (b['times'] !== undefined) patch.times = texts(b['times'], 50, 8)
-  if (b['vip'] !== undefined) patch.vip = texts(b['vip'], 500, 320)
+  if (b['vip'] !== undefined) patch.vip = texts(b['vip'], MOST_LISTED, 320)
   if (b['earlyPerDay'] !== undefined) patch.earlyPerDay = number(b['earlyPerDay'])
   return patch
 }
@@ -37,7 +42,7 @@ export function batchSettings(value: unknown): Partial<BatchSettings> {
 export function summarySettings(value: unknown): Partial<SummarySettings> {
   const s = (value ?? {}) as Record<string, unknown>
   const patch: Partial<SummarySettings> = {}
-  if (s['senders'] !== undefined) patch.senders = texts(s['senders'], 500, 320)
+  if (s['senders'] !== undefined) patch.senders = texts(s['senders'], MOST_LISTED, 320)
   if (s['every'] !== undefined) patch.every = s['every'] === 'weekly' ? 'weekly' : 'daily'
   if (s['time'] !== undefined) patch.time = text(s['time'], 8)
   if (s['day'] !== undefined) patch.day = number(s['day'])
