@@ -360,6 +360,13 @@ export const MIGRATIONS = [
 
 type Row = Record<string, SQLInputValue>
 
+type ThreadPeople = Pick<ThreadRow, 'people' | 'file' | 'files' | 'cards'>
+
+/** For a thread with no message of its own in the list's mail, which a listed thread always has. */
+const NOBODY: ThreadPeople = { people: [], file: null, files: 0, cards: [] }
+
+const refKey = (account: string, thread: string): string => JSON.stringify([account, thread])
+
 interface ThreadOptions {
   outer?: string
   outerParams?: SQLInputValue[]
@@ -815,8 +822,9 @@ export class Store {
        ORDER BY ${order} LIMIT ?`,
       now, bin, ...params, now, bin, ...outerParams, ...(order.includes('?') ? [now] : []), limit
     )
+    const each = this.whoAndWhat(rows.map((r) => ({ account: String(r['account']), thread: String(r['thread']) })), now, bin, outside)
     return rows.map((r) => ({
-      ...this.whoAndWhat(String(r['account']), String(r['thread']), now, bin, outside),
+      ...(each.get(refKey(String(r['account']), String(r['thread']))) ?? NOBODY),
       account: String(r['account']),
       thread: String(r['thread']),
       subject: String(r['subject']),
@@ -839,21 +847,30 @@ export class Store {
     }))
   }
 
-  /** Who's in a thread and what's attached. Held and hidden mail stays out of this too. */
-  private whoAndWhat(account: string, thread: string, now: number, bin: number, outside: boolean): Pick<ThreadRow, 'people' | 'file' | 'files' | 'cards'> {
+  /** Who's in each thread and what's attached, for all of them in one query, so a list costs the same
+   *  few queries however many rows it has. Held and hidden mail stays out of this too. */
+  private whoAndWhat(refs: ThreadRef[], now: number, bin: number, outside: boolean): Map<string, ThreadPeople> {
+    if (refs.length === 0) return new Map()
+    const found = new Map<string, { people: Map<string, Address>; files: AttachmentInfo[] }>()
     const rows = this.all(
-      `SELECT from_name, from_address, attachments FROM messages
-       WHERE account = ? AND thread = ? AND release_at <= ? AND hidden = 0 AND bin = ? ${outside ? '' : `AND ${INSIDE}`} ORDER BY arrived ASC`,
-      account, thread, now, bin
+      `SELECT m.account, m.thread, m.from_name, m.from_address, m.attachments
+       FROM (SELECT DISTINCT json_extract(value, '$[0]') AS account, json_extract(value, '$[1]') AS thread FROM json_each(?)) w
+       JOIN messages m ON m.account = w.account AND m.thread = w.thread
+       WHERE m.release_at <= ? AND m.hidden = 0 AND m.bin = ? ${outside ? '' : `AND m.${INSIDE}`}
+       ORDER BY m.arrived ASC, m.id ASC`,
+      JSON.stringify(refs.map((ref) => [ref.account, ref.thread])), now, bin
     )
-    const people = new Map<string, Address>()
-    const files: AttachmentInfo[] = []
     for (const row of rows) {
+      const key = refKey(String(row['account']), String(row['thread']))
+      const thread = found.get(key) ?? { people: new Map<string, Address>(), files: [] }
+      found.set(key, thread)
       const address = String(row['from_address'])
-      if (!people.has(address.toLowerCase())) people.set(address.toLowerCase(), { name: String(row['from_name']), address })
-      files.push(...parseList<AttachmentInfo>(row['attachments']))
+      if (!thread.people.has(address.toLowerCase())) thread.people.set(address.toLowerCase(), { name: String(row['from_name']), address })
+      thread.files.push(...parseList<AttachmentInfo>(row['attachments']))
     }
-    return { people: [...people.values()], file: files[0]?.name ?? null, files: files.length, cards: files.slice(0, ROW_CARDS).map((f) => f.name) }
+    return new Map([...found].map(([key, { people, files }]) => [key, {
+      people: [...people.values()], file: files[0]?.name ?? null, files: files.length, cards: files.slice(0, ROW_CARDS).map((f) => f.name)
+    }]))
   }
 
   /** [outside] are accounts kept out of the lists that are the inbox across accounts (All Inboxes,
