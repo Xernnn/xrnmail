@@ -68,6 +68,9 @@ kept on the laptop.
 - **Sign in again:** after a password or app password changes, Settings, Accounts takes the new one
   in place of the old, and keeps the account's mail, drafts and settings. A password the server has
   refused isn't tried again until then, so the account's service never sees a wrong login a minute.
+  When Gmail wants a sign-in on its website first (after one it found unusual), the account says
+  "Sign in to Gmail on the web.", waits 15 minutes between tries, and carries on by itself once
+  that's done.
 - **Undo send and send later:** a message waits 10 seconds by default before it leaves.
 - **Send & Archive:** beside Send in a reply or forward to a thread in the inbox, it sends as Send
   does and archives the thread as it goes; Undo of the send brings the thread back too. No set of
@@ -77,7 +80,8 @@ kept on the laptop.
   with the server, one thread or many at once, with Undo (for 5 seconds, or up to 30 as Settings,
   General say: what takes mail away, and anything else offered with Undo, waits that long here before
   the server hears of it). It keeps
-  working offline and catches up. On Gmail, threads it thinks matter carry its importance marker, and
+  working offline and catches up. On Gmail, Move to (beside Labels, or dragging onto a label) puts the
+  label on and takes the thread out of the inbox, as Gmail and Edison do; Labels only labels. On Gmail, threads it thinks matter carry its importance marker, and
   can be marked important or not from the ⋮ over a thread or under a selection. Once the open thread
   is archived or deleted, the next one opens, or the one before, or the list comes back, as Settings,
   General say. Marking it unread closes it, so nothing else gets read.
@@ -198,8 +202,8 @@ kept on the laptop.
   signature from their domain) say is theirs; anything else with their address on it asks again.
   A picture shown is fetched with Chrome's own user agent, never one naming the app. One whose
   address is on this laptop, the network it's on or the tailnet isn't fetched, nor one whose name
-  leads there when it's looked up (a name that answers differently a moment later can still get
-  past that).
+  leads there: pictures go through the app's own proxy, which looks a name up once and connects to
+  the very address it checked, so a name that answers differently a moment later gets nowhere.
   A picture that can't be fetched is a plain block, with a count and Try again. A link that shows one
   address and goes to another asks before it opens. See
   [docs/design.md](docs/design.md#hostile-mail).
@@ -220,12 +224,14 @@ kept on the laptop.
 - **Stays with you:** new mail is announced as it lands, and clicking the notice for a message opens it
   in the inbox. A notice for one message has Archive and Mark read on it too, where the desktop's
   notification server shows buttons, and they work with the window closed. Settings, Notifications,
-  Sound adds a soft two-note chime to each notice (off to start with). With Focused and Other,
+  Sound adds a soft two-note chime to each notice (off to start with), which keeps quiet while the
+  desktop's notifications are silenced (Omarchy's, mako, dunst or SwayNC). With Focused and Other,
   mail in Other can arrive unannounced (Settings, Notifications). A thread back from a snooze or a
   reminder is named on its notice as a new message is. Since 1.2.1 one is told of only while it
   waits in the inbox, not after a reply brought it back early, not on an account whose
   notifications are off, and not when its time passed more than five minutes before (the laptop
-  asleep or off): then it's back on top of the inbox quietly.
+  asleep or off): then it's back on top of the inbox quietly. Mail brought back from Trash or Spam,
+  here or anywhere else, isn't told of as new.
   The tray shows what's unread, closing the window keeps it running there, and it can start at login
   (both in Settings, General). Spell check knows your language, plus English and Vietnamese.
 - **Light or dark**, or whatever the system says. In the dark, mail made for a white page is darkened
@@ -572,7 +578,7 @@ E2E_HEADLESS=1 npm run test:e2e    # builds, then drives the app, including a ho
 python3 -m unittest server/test_xrnmail_sync.py server/test_deploy.py   # the sync service (needs bcrypt)
 ```
 
-About 740 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
+About 760 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
 against the fake Gmail, with links and file opens recorded rather than opened and no lookups on the
 network. `E2E_HEADLESS=1` keeps their windows off the desktop; without it a tiling window manager
 makes them too narrow for three panes. CI (`.github/workflows/ci.yml`) runs the type check, the unit
