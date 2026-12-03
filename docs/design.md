@@ -114,6 +114,12 @@ away.
 - A pin is kept the same way (`pins`, by thread), shared and not on the server. IMAP has no mark
   for it, and a flag already means something on the server. Pinned lists pinned threads from everywhere but Trash and Spam, and
   a pinned thread keeps its place in every other list.
+- A mute is kept the same way (`mutes`, by thread, with when it was muted), shared and not on the
+  server, as Gmail's Mute is a mark of Gmail's own. Muting archives the thread, as one change Undo
+  calls back with the mute. From then on a message stored in the thread while it's in the inbox is
+  archived as it lands, as a rule that archives does (noted in `ruled`, so it's done once), and isn't
+  announced, whoever it's to. Archiving, deleting or moving doesn't end a mute. The thread's menu
+  and `m` mute it and unmute it; `is:muted` lists what's muted.
 - Recently Seen is this laptop's own, not shared (`recent`, by thread, with when it was last opened). The
   page opens a thread through the same call whatever list it's in, and that call notes it, except
   from Recently Seen itself, so the list doesn't reorder under the pointer or under j and k. The
@@ -778,9 +784,14 @@ merged it (the base). Its outline, schema 1:
   drops what a newer one wrote.
 - **`threads`** is keyed by account address and thread, a newline between: Gmail's own thread id
   (`X-GM-THRID`, as a decimal string), elsewhere the hash of the first Message-ID as `threadKey`
-  works it out. An entry holds what the device would keep in `snoozes`, `reminders` and `pins`:
-  `snooze` (`until`, `at` when it was set), `reminder` (`until`, `at`, `fired`), `pin` (when it was
-  pinned). An entry with nothing left in it goes.
+  works it out. An entry holds what the device would keep in `snoozes`, `reminders`, `pins` and
+  `mutes`: `snooze` (`until`, `at` when it was set), `reminder` (`until`, `at`, `fired`), `pin` (when
+  it was pinned), `mute` (`at`, when the thread was muted: `{"at": 1790000000000}`). An entry with
+  nothing left in it goes. A muted thread never comes back to the inbox: whichever device stores a
+  new message in it while it's in the inbox archives it at once and doesn't announce it. Unmuting
+  takes the part out. Unlike a snooze and a reminder, archiving, deleting or moving the thread
+  doesn't end its mute: a muted thread is archived on purpose. A version that doesn't know `mute`
+  keeps it as it came (the laptop's `OWN_PARTS`, the phone's JSON).
 - **`early`** is the day's Deliver now: how many were used and when each was, so the other device
   lets in what was waiting at those moments too, and the day's count is one count. The day is
   written as `dayKey` writes it here, unpadded (`2026-11-6`), as the laptop's own `early` already is.
@@ -795,7 +806,7 @@ by `id` and templates by `name`. An identity a device made up (no name and no al
 colour, which is what the phone gives an account it adds) never beats one with either filled in,
 when the copy agreed before had none or a blank one too: the other side's wins whole. One cleared on
 purpose, from an agreed copy that had a name or an alias, is a change like any other and stays
-cleared. A thread's `snooze`, `reminder` and `pin` merge each on its own, so a pin set on one device
+cleared. A thread's `snooze`, `reminder`, `pin` and `mute` merge each on its own, so a pin set on one device
 keeps a snooze set on the other: a part changed on one side takes that side's; changed on both, the
 newer `at` wins (a pin's own time for a pin), and the merging side on a tie; taken out on one side
 and changed on the other, the change stands. An entry gone on one side (the thread archived and
