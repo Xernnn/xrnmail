@@ -2698,6 +2698,31 @@ test('the composer shows only a draft\'s own pictures, never one from elsewhere'
   await expect(composer(page).getByLabel('Message').locator('img')).toHaveCount(0)
 })
 
+// Drafts opened a draft from the list's own copy, which catches up a moment (150 ms) after a change.
+// A draft changed just then, by the phone or anything else, opened with its words of before, and the
+// composer's first save, 0.7 s later, wrote those over the newer ones.
+test('a draft opened just after it changed opens with its newest words, and keeps them', async () => {
+  run = await launch()
+  const { page } = run
+  await signIn(run)
+  const id = await page.evaluate(async () => (await window.mail.startDraft({ kind: 'new', to: 'ada@example.com', subject: 'Changing draft' })).id)
+  await page.getByRole('button', { name: /^Drafts/ }).click()
+  await expect(page.getByText('Changing draft')).toBeVisible()
+  // Changed, and opened at once: the list hasn't heard of the change yet.
+  await page.evaluate(async (id) => {
+    await window.mail.saveDraft(id, {
+      account: 'me@example.com', from: '', to: 'ada@example.com', cc: '', bcc: '', subject: 'Changing draft', quote: null,
+      text: 'Newest words', html: 'Newest words'
+    })
+    const row = [...document.querySelectorAll<HTMLButtonElement>('.thread-open')].find((b) => b.textContent?.includes('Changing draft'))
+    row?.click()
+  }, id)
+  await expect(composer(page).getByLabel('Message')).toHaveText('Newest words')
+  await page.waitForTimeout(1500) // past the composer's first save
+  const kept = await page.evaluate(async (id) => (await window.mail.drafts()).find((d) => d.id === id)?.text, id)
+  expect(kept).toBe('Newest words')
+})
+
 test('unsubscribing with one click opens nothing', async () => {
   run = await launch()
   const { page, gmail } = run

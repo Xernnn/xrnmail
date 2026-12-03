@@ -52,6 +52,8 @@ const LIST_WIDTHS: Span = { key: 'xrnmail.list', low: 320, high: 580, start: 410
 const LIST_HEIGHTS: Span = { key: 'xrnmail.listHeight', low: 140, high: 900, start: 300 }
 /** More than Trash is ever likely to hold on this laptop, and as many as the main process takes in one go. */
 const WHOLE_LIST = 20_000
+/** A draft opened from Drafts that another device sent, threw away or replaced meanwhile. */
+const DRAFT_GONE = "That draft isn't here any more."
 
 const savedSpan = (span: Span): number => {
   try {
@@ -559,11 +561,18 @@ export function App(): ReactNode {
     else if (command === 'search') focusSearch()
   }), [compose, focusSearch])
 
-  const reopen = async (draft: Draft): Promise<void> => {
+  const reopen = async (listed: Draft): Promise<void> => {
     try {
+      // As it's kept now: the list's copy catches up only a moment after a change, the phone's say.
+      let draft = await window.mail.draft(listed.id)
+      if (!draft) return say(DRAFT_GONE)
       // Being written in a window of its own: that window comes forward, and there's still one editor.
       if (draft.state !== 'queued' && await window.mail.showDraftWindow(draft.id)) return
-      if (draft.state === 'queued') await window.mail.unsend(draft.id)
+      if (draft.state === 'queued') {
+        await window.mail.unsend(draft.id)
+        draft = await window.mail.draft(draft.id)
+        if (!draft) return say(DRAFT_GONE)
+      }
       await showComposer({ ...draft, state: 'draft', sendAt: null })
     } catch (e) {
       say(problem(e))
