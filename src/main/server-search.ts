@@ -51,8 +51,8 @@ const slashed = (at: number): string => {
   return `${day.getFullYear()}/${day.getMonth() + 1}/${day.getDate()}`
 }
 
-/** Only this laptop knows what's snoozed or pinned, and nothing from before the window is either. */
-const localOnly = (term: Term): boolean => term.kind === 'is' && (term.what === 'snoozed' || term.what === 'pinned')
+/** Only this laptop knows what's snoozed, pinned or muted, and nothing from before the window is either. */
+const localOnly = (term: Term): boolean => term.kind === 'is' && (term.what === 'snoozed' || term.what === 'pinned' || term.what === 'muted')
 
 /**
  * What Gmail is asked: what was typed, word for word wherever Gmail reads it the same way, and only
@@ -234,6 +234,7 @@ function rowOf(hits: OldHit[]): ThreadRow {
     files: 0,
     cards: [],
     pinned: false,
+    muted: false,
     summaryAt: null,
     warned: newest.warned,
     older: true

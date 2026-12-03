@@ -172,6 +172,20 @@ describe('sharing with the phone', () => {
     await eventually(async () => expect(((await onServer())['threads'] as JsonObject)[KEY]).toEqual({ snooze: { until: at(18), at: at(9, 59) }, pin: clock }))
   })
 
+  it('a thread muted on the phone is muted here, one muted here reaches the phone as its time, and unmuting goes both ways', async () => {
+    const OTHER = '1790000000000000002'
+    await phoneWrites((doc) => ({ ...doc, threads: { [KEY]: { mute: { at: at(9, 59) } } } }))
+    service.mute([{ account: ME, thread: OTHER }], true)
+    await service.syncAll()
+    expect(store.muteOf({ account: ME, thread: THREAD })).toBe(at(9, 59))
+    await eventually(async () => expect((await onServer())['threads']).toEqual({ [KEY]: { mute: { at: at(9, 59) } }, [`${ME}\n${OTHER}`]: { mute: { at: clock } } }))
+    await phoneWrites((doc) => ({ ...doc, threads: { [`${ME}\n${OTHER}`]: { mute: { at: clock } } } }))
+    service.mute([{ account: ME, thread: OTHER }], false)
+    await service.syncAll()
+    expect(store.muteOf({ account: ME, thread: THREAD })).toBeNull()
+    await eventually(async () => expect((await onServer())['threads']).toEqual({}))
+  })
+
   // The phone keeps an address as it was typed. Its blank identity for "Me@Example.com" was taken
   // into this laptop's me@example.com, wiping its name and aliases, and the key was then sent back
   // as taken away, which the phone put back, and so on, a write each way every few seconds.

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   AlarmClockOff, ArrowLeft, Ban, Bell, BellOff, BellRing, Check, ChevronDown, Clock, DollarSign, Download, ExternalLink, FileCode,
-  Filter, Flag, FolderInput, Forward, Hourglass, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Plane, Printer, Reply, SquareArrowOutUpRight,
-  ReplyAll, Tag, TextSearch, Ticket, Trash2, TriangleAlert, Truck, Undo2, X, Zap, type LucideIcon
+  Filter, Flag, FolderInput, Forward, Hourglass, Inbox, ListFilter, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Plane, Printer, Reply, SquareArrowOutUpRight,
+  ReplyAll, Tag, TextSearch, Ticket, Trash2, TriangleAlert, Truck, Undo2, Volume2, VolumeX, X, Zap, type LucideIcon
 } from 'lucide-react'
 import { hasMatch } from '@shared/find'
 import { imagesLoad } from '@shared/images'
@@ -153,6 +153,8 @@ function Message(props: {
   trust(address: string): void
   /** Your own message: its thread comes back at [at] if nobody else writes. */
   remind(message: number, at: number): void
+  /** A rule made from it, opened in Settings › Rules. */
+  makeRule?: (message: MessageView) => void
 }): ReactNode {
   const { message: m, open, leaving, bins, own, settings, toggle, onPeek, say, rsvp } = props
   const [menu, setMenu] = useState(false)
@@ -225,6 +227,11 @@ function Message(props: {
                 <button type="button" className="menu-item" onClick={() => { setMenu(false); setSource(true) }}>
                   <FileCode size={15} aria-hidden="true" /> View original
                 </button>
+                {props.makeRule && !mine && (
+                  <button type="button" className="menu-item" onClick={() => { setMenu(false); props.makeRule?.(m) }}>
+                    <ListFilter size={15} aria-hidden="true" /> Rule from this…
+                  </button>
+                )}
                 {mine && !props.file && (
                   <button type="button" className="menu-item" onClick={() => { setMenu(false); setReminding(true) }}>
                     <BellRing size={15} aria-hidden="true" /> Remind if no reply
@@ -317,11 +324,15 @@ export function Reader(props: {
   straight(address: string, on: boolean): void
   forever(): void
   pin(on: boolean): void
+  /** The thread muted, or not: what lands in it is archived, unannounced. */
+  muteThread(on: boolean): void
   mute(address: string, on: boolean): void
   /** Into the Summary, or out of it. */
   summarize(address: string, on: boolean): void
   /** A new message to an address. */
   write(address: string): void
+  /** A rule made from a message, opened in Settings › Rules. Not given in a window of its own. */
+  makeRule?: (message: MessageView) => void
   /** Searches for what's given. Not in a window of its own. */
   find?: (text: string) => void
   /** Counts each time the key for finding in the message is pressed. */
@@ -393,6 +404,7 @@ export function Reader(props: {
   const unread = (settings?.readAfter ?? 0) !== 0 && messages.some((m) => !m.seen)
   const starred = messages.some((m) => m.flagged)
   const pinned = messages.some((m) => m.pinned)
+  const threadMuted = messages.some((m) => m.muted)
   const important = messages.some((m) => m.labels.includes(IMPORTANT))
   const active = [...new Set(messages.flatMap((m) => userLabels(m.labels)))]
   // Someone other than you, on any of your addresses: there's no blocking or letting through yourself.
@@ -491,6 +503,7 @@ export function Reader(props: {
           {panel === 'more' && (
             <Popover right close={() => setPanel(null)}>
               {!bins && !props.file && moreItem(pinned ? PinOff : Pin, pinned ? 'Unpin thread' : 'Pin thread', () => props.pin(!pinned))}
+              {!bins && !props.file && moreItem(threadMuted ? Volume2 : VolumeX, threadMuted ? 'Unmute thread' : 'Mute thread', () => props.muteThread(!threadMuted))}
               {!bins && !props.file && moreItem(OctagonAlert, 'Report spam', () => act({ kind: 'spam' }, 'Reported as spam'))}
               {gmail && !bins && (
                 // As with a flag, the mark itself says it's done: no toast, since an Undo there couldn't
@@ -550,7 +563,7 @@ export function Reader(props: {
             <Message message={m} open={open.has(m.id)} leaving={m === leaving} bins={bins} own={own} noReply={props.file && !props.file.replies} file={Boolean(props.file)}
               settings={settings} account={account} actions={actions} straight={isStraight(m.from.address)}
               toggle={() => toggle(m.id)} onPeek={setPeek} say={props.say} rsvp={props.rsvp} reply={props.reply}
-              unsubscribe={props.unsubscribe} trust={props.trust} remind={props.remind} />
+              unsubscribe={props.unsubscribe} trust={props.trust} remind={props.remind} makeRule={props.file ? undefined : props.makeRule} />
           </div>
         ))}
       </div>

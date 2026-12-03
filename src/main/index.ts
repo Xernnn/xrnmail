@@ -485,6 +485,11 @@ function register(service: MailService, avatars: Avatars): void {
     await service.reach(chosen)
     service.pin(chosen, on === true)
   })
+  handle('mute', async (refs: unknown, on: unknown) => {
+    const chosen = targets(refs)
+    await service.reach(chosen)
+    return service.mute(chosen, on === true)
+  })
   handle('block', (address: unknown) => service.block(text(address, 320)))
   handle('unsubscribe', async (message: unknown) => {
     const { url, ...result } = await service.unsubscribe(number(message))

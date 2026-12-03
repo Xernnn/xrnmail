@@ -261,6 +261,8 @@ export interface ThreadRow {
   cards: string[]
   /** Kept under Pinned, on this laptop. */
   pinned: boolean
+  /** Muted: what lands in it is archived at once, unannounced. */
+  muted: boolean
   /** When the Summary that brought it landed, if one did. */
   summaryAt: number | null
   /** Its newest message has a sender warning, so it's shown with initials whatever pictures there are. */
@@ -364,6 +366,8 @@ export interface MessageView {
   replyTo: Address[]
   /** Its thread is kept under Pinned. */
   pinned: boolean
+  /** Its thread is muted. */
+  muted: boolean
   /** Its thread's reminder. */
   remind?: Reminder | null
 }
@@ -615,6 +619,8 @@ export interface MailApi {
   unremind(targets: ThreadRef[]): Promise<void>
   /** Keeps threads under Pinned, or lets them go. It's kept on this laptop: mail servers have no such mark. */
   pin(targets: ThreadRef[], on: boolean): Promise<void>
+  /** Mutes threads, archiving them, or unmutes them: what undoes the archive, if one was made. */
+  mute(targets: ThreadRef[], on: boolean): Promise<number | null>
   block(address: string): Promise<void>
   unsubscribe(message: number): Promise<UnsubscribeResult>
   subscriptions(): Promise<Subscription[]>
