@@ -10,7 +10,7 @@ export type Field = 'any' | 'from' | 'to' | 'subject' | 'filename'
 export type Term =
   /** [exact] for a quoted phrase, which matches as it's written; a plain word matches as a prefix. */
   | { kind: 'word'; field: Field; text: string; exact: boolean }
-  | { kind: 'is'; what: 'unread' | 'read' | 'starred' | 'snoozed' | 'pinned' | 'important' }
+  | { kind: 'is'; what: 'unread' | 'read' | 'starred' | 'snoozed' | 'pinned' | 'muted' | 'important' }
   | { kind: 'has'; what: 'attachment' }
   /** in:inbox, in:sent and so on, or a label or folder by name. */
   | { kind: 'in'; place: string }
@@ -45,7 +45,7 @@ const OPERATORS = new Set([
 /** What the search box offers as what's typed is finished: each operator, and the values it takes. */
 export const COMPLETIONS = [
   'from:', 'to:', 'subject:', 'filename:', 'label:', 'in:inbox', 'in:sent', 'in:archive', 'in:anywhere',
-  'is:unread', 'is:read', 'is:starred', 'is:flagged', 'is:snoozed', 'is:pinned', 'is:important', 'has:attachment',
+  'is:unread', 'is:read', 'is:starred', 'is:flagged', 'is:snoozed', 'is:pinned', 'is:muted', 'is:important', 'has:attachment',
   'after:', 'before:', 'newer_than:', 'older_than:', 'larger:', 'smaller:'
 ]
 
@@ -112,7 +112,7 @@ export function bytesOf(value: string): number | null {
 
 const IS = new Map<string, Extract<Term, { kind: 'is' }>['what']>([
   ['unread', 'unread'], ['read', 'read'], ['starred', 'starred'], ['flagged', 'starred'],
-  ['snoozed', 'snoozed'], ['pinned', 'pinned'], ['important', 'important']
+  ['snoozed', 'snoozed'], ['pinned', 'pinned'], ['muted', 'muted'], ['important', 'important']
 ])
 
 /** What one piece means, or a plain word when an operator's value can't be read: after:soon is

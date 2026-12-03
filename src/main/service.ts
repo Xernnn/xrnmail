@@ -27,7 +27,7 @@ import { gmailThreadUrl, isPrivateAddress, isPublicHttps, isSafeHubUrl, safeFile
 import type { Secrets } from './secrets'
 import { describeSendFailure, NeverLeft, Unmade, type MailSender } from './sender'
 import { OldMail, SEARCH_SETTLE_MS } from './server-search'
-import { cleanSecret, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
+import { cleanSecret, threadOf, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
 import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store } from './store'
 import { syncAccount, type Ruled } from './sync'
@@ -1263,10 +1263,17 @@ export class MailService {
     if (remote.arrived <= holdFrom || !labels.includes(INBOX) || binOf(labels) > 0) return null
     if (isVip(mail.from.address, this.settings().blocked)) return null
     const rules = this.activeRules(email)
-    if (rules.length === 0) return null
+    // The thread as the store will key it. One with nothing to trace it by is a thread of its own,
+    // keyed by where it landed, so it can't be one that was muted.
+    const thread = remote.thread || threadOf(mail.references, mail.inReplyTo, mail.messageId, '')
+    const muted = this.store.muteOf({ account: email, thread }) !== null
+    if (rules.length === 0 && !muted) return null
     const key = ruleKey(remote, mail)
     if (this.store.ruledAlready(email, key, remote.arrived)) return null
     const ruling = decide(rules, ruleMail(mail))
+    // A muted thread never comes back to the inbox: its new mail is archived as it lands, unannounced,
+    // whatever the rules say, unless one sends it further (to Trash, or a folder).
+    if (muted) Object.assign(ruling, { archive: true, mute: true })
     const { gmail } = this.config(email)
     return { key, changes: changesOf(ruling, gmail, this.folders(email)), hold: ruling.hold, quiet: ruling.mute }
   }
@@ -1698,6 +1705,24 @@ export class MailService {
   private keepSearches(list: string[]): string[] {
     this.store.setMeta('searches', JSON.stringify(list))
     return list
+  }
+
+  /** Muted, a thread leaves the inbox, and what lands in it from then on is archived as it comes,
+   *  unannounced (`ruled`). Like a pin it's kept here and shared with the phone; only the archive goes
+   *  to the mail server, and the number undoes it as an action's does. Unmuting changes no mail. */
+  mute(targets: ThreadRef[], on: boolean): number | null {
+    const now = this.deps.now()
+    let back: number | null = null
+    if (on) {
+      targets.forEach((ref) => this.store.mute(ref, now))
+      const inbox = targets.filter((ref) => this.store.visibleMail(ref, now, false).some((mail) => mail.labels.includes(INBOX)) || this.store.reminder(ref)?.fired)
+      if (inbox.length > 0) back = this.act(inbox, { kind: 'archive' }, true)
+    } else {
+      targets.forEach((ref) => this.store.unmute(ref))
+    }
+    this.sharing.changedHere()
+    this.deps.changed()
+    return back
   }
 
   /** Nothing goes to the mail server: a pin is a note about a thread, kept here and shared with the phone. */

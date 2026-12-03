@@ -86,7 +86,8 @@ export function letterView(letter: Letter, account: string): MessageView {
     warnings: fileWarnings(mail),
     authenticated: false,
     replyTo: mail.replyTo,
-    pinned: false
+    pinned: false,
+    muted: false
   }
 }
 

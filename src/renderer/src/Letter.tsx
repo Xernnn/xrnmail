@@ -98,7 +98,7 @@ export function Letter({ token }: { token: string }): ReactNode {
         unread={0} held={0} vip={null} many={false} file={{ replies }} findAsked={findAsked}
         back={() => window.close()} act={() => undefined} snooze={() => undefined} remind={() => undefined} unremind={() => undefined} reply={(kind) => reply(kind)}
         unsubscribe={() => undefined} rsvp={() => undefined} setFocus={() => undefined} trust={() => undefined}
-        straight={() => undefined} forever={() => undefined} pin={() => undefined} summarize={() => undefined}
+        straight={() => undefined} forever={() => undefined} pin={() => undefined} muteThread={() => undefined} summarize={() => undefined}
         block={(address) => ask(`Block ${address}?`, 'Block', () => window.mail.block(address), `Blocked ${address}`)}
         mute={(address, on) => edit('muted', address, on, on ? `Mail from ${address} won't be announced` : `Mail from ${address} is announced again`)}
         write={(address) => {

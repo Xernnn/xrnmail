@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react'
 import {
   AlarmClockOff, Check, CheckSquare, Clock, CloudOff, Eraser, Filter, Flag, FolderInput, History, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Search as SearchIcon, SearchX,
-  SlidersHorizontal, Tag, Trash2, Undo2, X
+  SlidersHorizontal, Tag, Trash2, Undo2, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
   allInboxesUnread, IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type Rsvp, type Settings, type Subscription,
@@ -671,6 +671,27 @@ export function App(): ReactNode {
     }
   }
 
+  /** Muted, a thread is archived, and what lands in it from then on is archived too, unannounced.
+   *  Undo unmutes it and gives the archive back. */
+  const muteThreads = async (refs: ThreadRef[], on: boolean): Promise<void> => {
+    if (refs.length === 0) return
+    try {
+      if (on && !SOLO) leave(refs)
+      const back = await window.mail.mute(refs, on)
+      setPicked(new Set())
+      const word = on ? 'Muted' : 'Unmuted'
+      setToast({
+        text: refs.length > 1 ? `${word}: ${refs.length} threads` : word,
+        undo: async () => {
+          await window.mail.mute(refs, !on)
+          if (back !== null) await window.mail.undo(back)
+        }
+      })
+    } catch (error) {
+      say(problem(error))
+    }
+  }
+
   /** Blocked from a thread, it's that thread that goes to Trash, whatever else is ticked in the list. */
   const block = async (address: string, refs: ThreadRef[]): Promise<void> => {
     if (!await ask({ title: `Block ${address}?`, note: 'New mail from them goes straight to Trash.', action: 'Block', danger: true })) return
@@ -889,6 +910,9 @@ export function App(): ReactNode {
       row.pinned
         ? { label: 'Unpin', icon: PinOff, run: () => void pin(refs, false) }
         : { label: 'Pin', icon: Pin, run: () => void pin(refs, true) },
+      row.muted
+        ? { label: 'Unmute', icon: Volume2, run: () => void muteThreads(refs, false) }
+        : { label: 'Mute', icon: VolumeX, run: () => void muteThreads(refs, true) },
       'gap',
       { label: 'Archive', icon: Check, run: () => void run(refs, { kind: 'archive' }, 'Archived') },
       { label: 'Snooze', icon: Clock, run: () => snoozeRow(row, refs) },
@@ -962,6 +986,11 @@ export function App(): ReactNode {
           if (bins) return
           const pinned = picked.size > 0 ? list.filter((r) => picked.has(keyOf(r))).every((r) => r.pinned) : messages.some((m) => m.pinned)
           void pin(targets(), !pinned)
+        },
+        mute: () => {
+          if (bins) return
+          const muted = picked.size > 0 ? list.filter((r) => picked.has(keyOf(r))).every((r) => r.muted) : messages.some((m) => m.muted)
+          if (picked.size > 0 || open) void muteThreads(targets(), !muted)
         },
         sync: () => void window.mail.syncNow(),
         snooze: () => {
@@ -1131,6 +1160,7 @@ export function App(): ReactNode {
       rsvp={(message, reply) => void answer(message, reply)} setFocus={(address, focused) => void keepSender(address, focused)}
       trust={(address) => void trustImages(address)} straight={(address, on) => void straight(address, on)}
       forever={() => forever(open ? [open] : [])} pin={(on) => void pin(open ? [open] : [], on)} mute={(address, on) => void mute(address, on)}
+      muteThread={(on) => void muteThreads(open ? [open] : [], on)}
       summarize={(address, on) => void summarize([address], on)}
       write={(address) => void compose({ kind: 'new', account: open?.account, to: address })}
       find={SOLO ? undefined : (text) => {
