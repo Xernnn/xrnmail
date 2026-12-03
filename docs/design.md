@@ -574,6 +574,12 @@ are kept in `rules`, in their order, and an id is never given out twice.
 - Apply now runs one rule, on or off, over the inbox mail that can be seen (`ruleRows`): one group of
   changes that waits out Undo, as a selection's would. It leaves out Add to Summary, straight through
   and Mute, which are about mail arriving, and says how many messages it changed and what it did.
+- A muted thread's new inbox mail is archived in the same place (`ruled`), as a rule that archives
+  would, so it's looked at once too; a rule that sends it further still does.
+- Rule from this… in a message's ⋮ is `ruleFrom` (`shared/rules.ts`): a new rule for the message's
+  account, From is its address, List-Id is its list's id when it has one, Subject contains its subject
+  without Re:, Fwd: and their like, all to hold, archiving. It opens in Settings › Rules' editor and
+  is kept only when saved there, as any new rule.
 - There's no forwarding. A rule forwarding to a mistyped address would send mail to a stranger, with
   nobody seeing it go.
 

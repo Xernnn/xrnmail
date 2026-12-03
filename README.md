@@ -94,6 +94,9 @@ kept on the laptop.
 - **Pinned:** pin a thread from its menu, a row's menu, or by dropping it on Pinned, and find it
   there afterwards. A pin is xrnmail's own note, shared with the phone: the mail service isn't told,
   and flags stay free for what they mean there.
+- **Muted threads:** mute a uni group thread or a reply-all storm from its menu, a row's menu or `m`
+  (as in Gmail). It leaves the inbox, and what lands in it from then on goes straight to the archive,
+  unannounced, until it's unmuted; `is:muted` finds it. Shared with the phone, like a pin.
 - **Recently Seen:** the threads you've opened, the last one first, wherever they are now: archived
   ones stay, and what's in Trash or Spam waits there. It keeps the last hundred, on this laptop only,
   and its right-click menu clears it. Reading from the list itself leaves its order as it is.
@@ -155,7 +158,8 @@ kept on the laptop.
   their order on each new message in the inbox as it's stored, mail that came while the app was
   closed too, before its batch, the Summary or a notice decide anything, and each message only once.
   What they change reaches the server as anything done by hand does. Apply now runs one over the
-  inbox kept here, with Undo. They don't forward: a rule forwarding to a mistyped address would send
+  inbox kept here, with Undo. Rule from this… in a message's ⋮ starts one filled in from it: its
+  sender, its List-Id and its subject, to change before it's saved. They don't forward: a rule forwarding to a mistyped address would send
   mail to a stranger without anyone seeing it go. See [docs/design.md](docs/design.md#mail-rules).
 - **Tracker blocking:** invisible images and known open-trackers are removed, even after Show images:
   in pictures, CSS backgrounds and table cells, pictures a rule loads only under the pointer, and
@@ -171,7 +175,7 @@ kept on the laptop.
 - **Search:** finds Vietnamese without its marks, so `lich thi` finds "Lịch thi", and reads a search
   as Gmail does: `"quoted phrases"`, `OR`, `-word` or `NOT word`, `from:`, `to:`, `subject:`,
   `filename:`, `in:` or `label:` (`label:"Family trips"`, `in:inbox`, `in:sent`, `in:archive`),
-  `is:unread`, `is:read`, `is:flagged`, `is:important`, `is:snoozed`, `is:pinned`, `has:attachment`,
+  `is:unread`, `is:read`, `is:flagged`, `is:important`, `is:snoozed`, `is:pinned`, `is:muted`, `has:attachment`,
   `after:` and `before:` (`2026/11/01` or `2026-11-01`), `newer_than:` and `older_than:` (`7d`, `2w`,
   `3m`, `1y`), and `larger:` and `smaller:` (`5M`, `200K`), twelve terms at most. The last word typed
   is offered the operators it could be the start of. What's kept here shows at once; a moment later each account's server is asked about older mail
@@ -304,7 +308,7 @@ every copy of Chromium shares.
 Press `?` for the keys. The first set is the reference app's (Settings, Shortcuts names it), with
 Command read as Ctrl: `c` or `d` writes, `r` or Ctrl+R replies, Backspace takes a thread out of view
 (archives it), Shift+Backspace deletes, Ctrl+S flags, Shift+I marks read. The keys xrnmail had before still work beside them (`j` and `k` move, `e`
-archives, `#` deletes, `z` undoes). Settings, Shortcuts has the other sets that app offers: Gmail's
+archives, `#` deletes, `m` mutes the thread, `z` undoes). Settings, Shortcuts has the other sets that app offers: Gmail's
 (xrnmail's old keys alone, where Delete deletes), Apple Mail's, Outlook's and Inbox's, each from its
 maker's list with Command read as Ctrl. Any action's key can be changed there: press Change, then the
 new key. A key another action has is offered to take over, and a change can go back to the set's own.
@@ -413,7 +417,7 @@ Not here, though Edison has them:
 - From General: which of Cc and Bcc a new message shows; replies opening in a window of their own;
   and a count beside Unread, which here is the inbox's unread and would only
   repeat the inbox's count. Today has its count, of what came today and is unread.
-- A message's own ⋮ has Reply all, Forward and View original here. Edison's also has Pin Thread, Trash, Mark as
+- A message's own ⋮ has Reply all, Forward, View original and Rule from this… here. Edison's also has Pin Thread, Trash, Mark as
   Unread, Add sender to Summary, Mute notifications and Move to Other, which here are over the thread,
   under ⋮ More, or in "To: me ⌄" (Move to Other only while the inbox is split). The ⋮ on the bar
   under a selection has Labels or Move to, Mark as important or not important (on Gmail), Pin, and
@@ -578,7 +582,7 @@ E2E_HEADLESS=1 npm run test:e2e    # builds, then drives the app, including a ho
 python3 -m unittest server/test_xrnmail_sync.py server/test_deploy.py   # the sync service (needs bcrypt)
 ```
 
-About 760 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
+About 770 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
 against the fake Gmail, with links and file opens recorded rather than opened and no lookups on the
 network. `E2E_HEADLESS=1` keeps their windows off the desktop; without it a tiling window manager
 makes them too narrow for three panes. CI (`.github/workflows/ci.yml`) runs the type check, the unit
