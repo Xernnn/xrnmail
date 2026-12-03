@@ -2,7 +2,7 @@ import type {
   AccountConfig, AccountView, Address, BatchSettings, Detected, Draft, DraftEdit, DraftStart, HeaderDetails, Identity, ListQuery, MailAction, MessageDetails, MessageView, QuickAction,
   NewAccount, Overview, ProfilePatch, Rsvp, SenderList, Server, Settings, ShareView, Signature, Subscription, SummarySettings, SwipeAction, ThreadRef, ThreadRow, UnsubscribeResult
 } from '@shared/types'
-import { IMPORTANT, INLINE_PICTURES, QUICK_SLOTS, signatureFor } from '@shared/types'
+import { DRAFT_CHANGED, IMPORTANT, INLINE_PICTURES, QUICK_SLOTS, signatureFor } from '@shared/types'
 import { editedSenders } from '@shared/keeper'
 import { cleanSidebar } from '@shared/sidebar'
 import { cleanSearches, withSearch } from '@shared/searches'
@@ -2002,6 +2002,12 @@ export class MailService {
     return this.store.drafts().filter((draft) => !this.discarding.has(draft.id)).map((draft) => this.offered(draft))
   }
 
+  /** One draft as it's kept now: what a composer opens, rather than a list's copy from a moment ago. */
+  draft(id: number): Draft | null {
+    const draft = this.store.draft(id)
+    return draft && !this.discarding.has(id) ? this.offered(draft) : null
+  }
+
   /** What the composer is to offer: Send & Archive, while the thread it answers is in the inbox. */
   private offered(draft: Draft): Draft {
     return { ...draft, archivable: draft.about !== undefined && this.store.inInbox(draft.about, this.deps.now()) }
@@ -2099,18 +2105,24 @@ export class MailService {
   }
 
   /** Kept here at once, and in the account's Drafts once it has been left alone a moment. Saving
-   *  what's there already changes nothing, so a composer closed untouched sends nothing up. */
-  saveDraft(id: number, edit: DraftEdit): void {
+   *  what's there already changes nothing, so a composer closed untouched sends nothing up.
+   *  [base] is the draft's `updated` that the words being saved started from: the copy the composer
+   *  opened, or what its last save returned. A draft changed since, elsewhere, isn't written over
+   *  with words that never saw that change. Returns the draft's `updated` now, which no two saves
+   *  share, for the next save to start from. */
+  saveDraft(id: number, edit: DraftEdit, base?: number): number {
     const draft = this.draftOrThrow(id)
     if (draft.state === 'queued' || draft.state === 'sending') throw new Error('This is already on its way.')
+    if (base !== undefined && base !== draft.updated) throw new Error(DRAFT_CHANGED)
     if (!this.emails().includes(edit.account)) throw new Error('That account is gone.')
-    if (draft.state === 'draft' && draft.error === null && !changes(draft, edit)) return
+    if (draft.state === 'draft' && draft.error === null && !changes(draft, edit)) return draft.updated
     // Moved to another account, its copy leaves the first one's Drafts.
     if (edit.account !== draft.account) this.letCopyGo(id)
-    const now = this.deps.now()
+    const now = Math.max(this.deps.now(), draft.updated + 1)
     this.store.saveDraft({ ...draft, ...edit, state: 'draft', error: null, updated: now })
     this.touched(id, now)
     this.deps.changed()
+    return now
   }
 
   private touched(id: number, now: number): void {

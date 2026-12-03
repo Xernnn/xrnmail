@@ -7,7 +7,7 @@ import { MemorySecrets } from '@main/secrets'
 import { SmtpSender } from '@main/sender'
 import { parseUnsubscribe } from '@main/parse'
 import { cleanBatch, describeFailure, MailService, SEND_FAILED, UNDO_MS, WATCH_SETTLE_MS, type ServiceDeps } from '@main/service'
-import { allInboxesUnread, type Draft } from '@shared/types'
+import { allInboxesUnread, DRAFT_CHANGED, type Draft } from '@shared/types'
 import { ImapSource, ImapWatcher, type ImapTimeouts } from '@main/source'
 import { Store } from '@main/store'
 import { ImapWriter } from '@main/writer'
@@ -1854,6 +1854,21 @@ describe('drafts on the server', () => {
   /** As the phone does: a draft saved there, as its own message. */
   const phone = (subject: string, text: string, headers: string[] = [], attachment?: { name: string; type: string; body: string }): number =>
     gmail.draft(rawMail({ from: ME, to: 'Ada <ada@example.com>', subject, text, headers, attachment }), { arrived: new Date(clock - 60_000) })
+
+  // A composer opened on a copy from before a change, or a save that lands after a newer one, wrote
+  // its older words over the newer ones. A save says which version its words started from.
+  it('is never written over by words that started from an older version of it', async () => {
+    const draft = await service.startDraft({ kind: 'new' })
+    const newer = service.saveDraft(draft.id, { ...edit, text: 'Newer', html: 'Newer' }, draft.updated)
+    expect(newer).toBeGreaterThan(draft.updated) // in the same millisecond too
+    expect(() => service.saveDraft(draft.id, { ...edit, text: 'Older', html: 'Older' }, draft.updated)).toThrow(DRAFT_CHANGED)
+    expect(service.draft(draft.id)).toMatchObject({ text: 'Newer', updated: newer })
+    // Each save starts from where the one before left it.
+    clock += 1000
+    const next = service.saveDraft(draft.id, { ...edit, text: 'Newer still', html: 'Newer still' }, newer)
+    expect(service.draft(draft.id)?.text).toBe('Newer still')
+    expect(service.saveDraft(draft.id, { ...edit, text: 'Newer still', html: 'Newer still' }, next)).toBe(next) // nothing changed
+  })
 
   it('goes up once it has been left alone a moment, not at every keystroke, and keeps out of the threads', async () => {
     const id = await write()
