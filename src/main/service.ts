@@ -1466,14 +1466,21 @@ export class MailService {
       const { gmail } = this.config(email)
       if (action.kind === 'label' && !gmail) throw new Error('Only Gmail has labels. Use Move instead.')
       if (action.kind === 'move' && !this.folders(email).includes(action.to)) throw new Error("That folder isn't there any more.")
-      const states = mine.flatMap((ref) => {
-        const found = touched(action, this.store.visibleMail(ref, now, reachesBins(action)), gmail)
-        // In the inbox only because a reminder brought it back, it's archived by letting the reminder
-        // go: on a service with folders, archiving would move your own copy out of Sent.
-        return action.kind === 'archive' && this.store.reminder(ref)?.fired && !found.some((s) => s.labels.includes(INBOX)) ? [] : found
-      })
-      this.change(email, states, action, group, wait)
-      if (endsSnooze(action)) this.endSnoozes(group, email, mine, states.length > 0, now + wait)
+      // On Gmail a label is where mail is moved to: Move puts it on and takes the thread out of the
+      // inbox, as Gmail's and Edison's Move do, as one change for Undo.
+      const steps: MailAction[] = gmail && action.kind === 'move' ? [{ kind: 'label', label: action.to, add: true }, { kind: 'archive' }] : [action]
+      let touchedAny = false
+      for (const step of steps) {
+        const states = mine.flatMap((ref) => {
+          const found = touched(step, this.store.visibleMail(ref, now, reachesBins(step)), gmail)
+          // In the inbox only because a reminder brought it back, it's archived by letting the reminder
+          // go: on a service with folders, archiving would move your own copy out of Sent.
+          return step.kind === 'archive' && this.store.reminder(ref)?.fired && !found.some((s) => s.labels.includes(INBOX)) ? [] : found
+        })
+        this.change(email, states, step, group, wait)
+        touchedAny ||= states.length > 0
+      }
+      if (endsSnooze(action)) this.endSnoozes(group, email, mine, touchedAny, now + wait)
       if (action.kind === 'read') mine.forEach((ref) => this.store.seeReminder(ref))
     }
     return group
