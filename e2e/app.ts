@@ -37,6 +37,9 @@ export async function launch(options: {
   args?: string[]
   /** False: pictures from this machine are refused, as an installed build refuses them. */
   localPictures?: boolean
+  /** What the app's own lookups answer for these names, one answer per lookup, the last again after
+   *  that, as a name that answers one address and then another does. */
+  addresses?: Record<string, string[][]>
 } = {}): Promise<Running> {
   const gmail = options.gmail ?? new FakeGmail()
   const port = await gmail.listen()
@@ -57,6 +60,7 @@ export async function launch(options: {
       XRNMAIL_EARLY_WAIT: '1',
       // The tests' pictures are served from this machine, which a real message's never are.
       ...(options.localPictures === false ? {} : { XRNMAIL_LOCAL_PICTURES: '1' }),
+      ...(options.addresses ? { XRNMAIL_ADDRESSES: JSON.stringify(options.addresses) } : {}),
       ...faces
     }
   })

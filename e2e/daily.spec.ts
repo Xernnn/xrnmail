@@ -947,7 +947,7 @@ test('the reader: actions over the thread, Unsubscribe by a list\'s sender, Bloc
   await page.locator('.threads').getByText('Plain').click()
   const tools = page.getByRole('toolbar', { name: 'Thread' })
   const labels = await tools.getByRole('button').evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')))
-  expect(labels).toEqual(['Archive', 'Delete', 'Flag', 'Mark unread', 'Labels', 'Snooze', 'More', 'Open in a window'])
+  expect(labels).toEqual(['Archive', 'Delete', 'Flag', 'Mark unread', 'Labels', 'Move to', 'Snooze', 'More', 'Open in a window'])
   const message = page.locator('.message.open')
   await expect(message).toHaveCSS('border-top-width', '0px') // no card around a message
   await expect(message.getByText('To: me')).toBeVisible()
@@ -2361,6 +2361,30 @@ test('muting a sender from the reader, and the muted senders in Settings', async
   await page.getByRole('button', { name: 'Done' }).click()
   await page.getByRole('button', { name: 'More' }).click()
   await expect(page.getByRole('button', { name: 'Mute notifications', exact: true })).toBeVisible()
+})
+
+// On Gmail there was no Move: Labels put a label on and left the thread in the inbox, and so did
+// dragging it onto a label. Gmail and Edison take it out of the inbox too.
+test('on Gmail, Move to and dragging onto a label file the thread there, out of the inbox', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.labels = ['Receipts']
+  for (const [i, subject] of ['Invoice', 'Lunch', 'Ticket'].entries()) gmail.add(rawMail({ subject }), { arrived: earlier(5 - i) })
+  await signIn(run)
+  const threads = page.locator('.threads')
+  await threads.getByText('Invoice').click()
+  const bar = page.getByRole('toolbar', { name: 'Thread' })
+  await bar.getByRole('button', { name: 'Move to' }).click()
+  await bar.getByRole('button', { name: 'Receipts', exact: true }).click()
+  await expect(page.getByText('Moved to Receipts')).toBeVisible()
+  await expect(threads.getByText('Invoice')).toHaveCount(0)
+  await threads.getByText('Ticket').dragTo(page.locator('.sidebar').getByRole('button', { name: /^Receipts/ }))
+  await expect(threads.getByText('Ticket')).toHaveCount(0)
+  await expect(threads.locator('.subject')).toHaveText(['Lunch'])
+  const labelsOf = (subject: string): string[] => gmail.mails.find((m) => m.raw.toString().includes(`Subject: ${subject}`))?.labels ?? []
+  await expect.poll(() => [labelsOf('Invoice'), labelsOf('Ticket')], LONG).toEqual([['Receipts'], ['Receipts']])
+  await page.locator('.sidebar').getByRole('button', { name: /^Receipts/ }).click()
+  await expect(threads.locator('.subject')).toHaveText(['Ticket', 'Invoice'])
 })
 
 test('pinning a thread from the reader, a row\'s menu and by dragging, and Pinned in the sidebar', async () => {

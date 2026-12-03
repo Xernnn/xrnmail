@@ -1722,6 +1722,16 @@ export class Store {
     this.inTransaction(() => ids.forEach((each, place) => this.db.prepare('UPDATE rules SET place = ? WHERE id = ?').run(place + 1, each)))
   }
 
+  /** Whether the account holds this message in a row other than [id]: in another folder, or under the
+   *  UID it had before it was moved out and back, which a pass removes only after it has stored what's
+   *  new. On Gmail its own id names it (within its thread, which keeps to the index), elsewhere its
+   *  Message-ID. */
+  holdsElsewhere(account: string, id: number, mail: Pick<StoredMail, 'thread' | 'gmailId' | 'messageId'>): boolean {
+    if (mail.gmailId) return this.one('SELECT 1 AS y FROM messages WHERE account = ? AND thread = ? AND gmail_id = ? AND id != ?', account, mail.thread, mail.gmailId, id) !== undefined
+    if (!mail.messageId) return false
+    return this.one('SELECT 1 AS y FROM messages WHERE account = ? AND message_id = ? AND id != ?', account, mail.messageId, id) !== undefined
+  }
+
   /** Whether the rules have looked at this message already, on this account. Mail from before the
    *  oldest that's still noted, which the keeping window let go of, counts as looked at. */
   ruledAlready(account: string, key: string, arrived: number): boolean {

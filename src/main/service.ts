@@ -32,7 +32,7 @@ import type { Failure } from './sync-log'
 import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store } from './store'
 import { syncAccount, type Ruled } from './sync'
 import { Refused, type MailWriter, type Moved } from './writer'
-import { batchSettings, identity as checkedIdentity, profile, summarySettings, texts } from './checks'
+import { batchSettings, identity as checkedIdentity, profile, MOST_LISTED, summarySettings, texts } from './checks'
 import { LaptopShare } from './shared-place'
 import { HttpSharedServer, type SharedServer } from './shared-server'
 import { blankIdentity, isObject, type JsonObject } from './shared-state'
@@ -246,11 +246,14 @@ const clamp = (value: number, low: number, high: number): number =>
 
 const unique = (items: string[]): string[] => [...new Set(items)]
 
-/** How many senders each list keeps, as the phone's do. */
+/** How many senders a list can be given here, as on the phone. A list that holds more, from both
+ *  devices' additions merged, keeps them all: one cut short here would be sent back cut, and the
+ *  merge would take what was cut off both devices. */
 const MOST_SENDERS = 200
 
+/** Addresses and @domains, trimmed, lower case and each once. Never one dropped for the count. */
 const cleanSenders = (senders: string[]): string[] =>
-  unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@'))).slice(0, MOST_SENDERS)
+  unique(senders.map((v) => v.trim().toLowerCase()).filter((v) => v.includes('@')))
 
 /** SQL that leaves out rows whose [column] is one of [values], a `?` for each; nothing with none. */
 const notIn = (column: string, values: readonly string[]): string => (values.length > 0 ? ` AND ${column} NOT IN (${values.map(() => '?').join(', ')})` : '')
@@ -274,6 +277,30 @@ function migratedSignatures(identities: Record<string, Partial<Identity>>): Pick
     return [email, { ...who, signature: '' }]
   })
   return { signatures, signatureFor, identities: Object.fromEntries(cleared) }
+}
+
+/** The settings as stored, made whole: what an older version saved gets what's been added since, and
+ *  text that can't be read gives the defaults. */
+function readSettings(stored: string | null): Settings {
+  try {
+    const saved = JSON.parse(stored ?? '{}') as Partial<Settings>
+    // "Compact" rows, from before the list counted lines, were rows with one line of the message.
+    const lines = saved.previewLines ?? ((saved as { density?: string }).density === 'compact' ? 1 : DEFAULT_SETTINGS.previewLines)
+    const batch = { ...DEFAULT_SETTINGS.batch, ...saved.batch }
+    // Saved before there was a switch: no times meant mail came as it arrived, and still does.
+    batch.live = saved.batch?.live === true || batch.times.length === 0
+    const signed = saved.signatures === undefined ? migratedSignatures(saved.identities ?? {}) : {}
+    const merged = { ...DEFAULT_SETTINGS, ...saved, ...signed, batch, previewLines: lines, summary: cleanSummary({ ...DEFAULT_SETTINGS.summary, ...saved.summary }) }
+    const filledIn = ([email, who]: [string, Partial<Identity>]): [string, Identity] =>
+      [email, { name: '', signature: '', aliases: [], color: '', notify: true, ...who }]
+    // A choice of sidebar entries saved before one of them existed gets it now, in its usual place.
+    return {
+      ...merged, sidebar: cleanSidebar(merged.sidebar), keys: isKeySet(merged.keys) ? merged.keys : 'edison', keyChanges: cleanAllChanges(merged.keyChanges),
+      identities: Object.fromEntries(Object.entries(merged.identities).map(filledIn))
+    }
+  } catch {
+    return DEFAULT_SETTINGS
+  }
 }
 
 export function cleanSummary(summary: Partial<SummarySettings>): SummarySettings {
@@ -306,13 +333,29 @@ const unreachable = (service: string): string => `Couldn't reach ${service}.`
 const BUSY_CODES = new Set(['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG'])
 const BUSY_WORDS = /too many (simultaneous )?connections|try again later/i
 
-const refusedWords = (service: string): string => `${service.charAt(0).toUpperCase()}${service.slice(1)} refused this password.`
+const named = (service: string): string => `${service.charAt(0).toUpperCase()}${service.slice(1)}`
+const refusedWords = (service: string): string => `${named(service)} refused this password.`
+const webWords = (service: string): string => `Sign in to ${named(service)} on the web.`
 
-/** The server turned the password away: not a busy one, which is waited out like a lost connection. */
+/** Gmail's words for turning a sign-in away until the person signs in on its website, as an [ALERT]. */
+const WEB_WORDS = /web login required|log ?in via your web browser/i
+
+/** Gmail turning a sign-in away until the person signs in on its website, after one it found unusual
+ *  (a new network, a VPN's exit): `NO [WEBALERT <address>] Web login required.`, or an [ALERT] saying
+ *  to log in through the browser. The password is right. */
+export function webSignIn(error: unknown): boolean {
+  const e = error as { authenticationFailed?: boolean; serverResponseCode?: string; responseText?: string; code?: string; response?: string } | null
+  // Sending says it as SMTP's 534 5.7.14, with the same words.
+  if (e?.code === 'EAUTH') return WEB_WORDS.test(String(e.response ?? ''))
+  return e?.authenticationFailed === true && (String(e.serverResponseCode ?? '').toUpperCase() === 'WEBALERT' || WEB_WORDS.test(String(e.responseText ?? '')))
+}
+
+/** The server turned the password away: not a busy one, which is waited out like a lost connection,
+ *  nor Gmail wanting a sign-in on its website, which is waited out more slowly. */
 export function refusedLogin(error: unknown): boolean {
   const e = error as { authenticationFailed?: boolean; serverResponseCode?: string; responseText?: string } | null
   const busy = BUSY_CODES.has(String(e?.serverResponseCode ?? '').toUpperCase()) || BUSY_WORDS.test(String(e?.responseText ?? ''))
-  return e?.authenticationFailed === true && !busy
+  return e?.authenticationFailed === true && !busy && !webSignIn(error)
 }
 
 /** Asked for a connection to an account whose password the server refused: nothing is sent. */
@@ -325,6 +368,7 @@ export function describeFailure(error: unknown, service = 'the mail server'): st
   const e = error as { authenticationFailed?: boolean; serverResponseCode?: string; responseText?: string; message?: string }
   if (error instanceof SignInExpired) return SIGN_IN_AGAIN
   if (error instanceof LoginRefused) return error.message
+  if (webSignIn(error)) return webWords(service)
   if (refusedLogin(error)) return refusedWords(service)
   if (e?.message === SECRET_GONE || e?.message === KEYRING_SHUT) return String(e.message)
   if (e?.message?.includes('All Mail') || e?.message?.includes('no folders')) return String(e.message)
@@ -378,6 +422,10 @@ const WATCH_RETRY_MS = [2_000, 10_000, 30_000, 60_000]
  *  time it fails again: the network is often back within seconds of waking or of a VPN reconnecting.
  *  After the last, the three-minute passes carry on as usual. */
 export const PASS_RETRY_MS = [5_000, 15_000, 30_000, 60_000]
+/** How long an account Gmail wants signed in to on its website goes without signing in, before a pass
+ *  tries once more: soon enough to carry on by itself after that's done, seldom enough that the tries
+ *  don't look like someone guessing. */
+export const WEB_SIGN_IN_WAIT_MS = 15 * 60_000
 /** How many previews are remade at a time, so the app stays quick while it happens. */
 const SNIPPET_STEP = 50
 /** How long a watch waits after the server's last word before syncing, so a burst of them (a
@@ -715,6 +763,7 @@ export class MailService {
   /** The account's new login is kept: what waited on the old one goes again now. */
   private signedInAgain(email: string): void {
     this.store.deleteMeta(`refused:${email}`)
+    this.store.deleteMeta(`web-sign-in:${email}`)
     const status = this.statusOf(email)
     status.error = null
     this.stopRetrying(email)
@@ -811,6 +860,7 @@ export class MailService {
     // Every connection signs in here, so nothing else need know: an account whose password was
     // refused sends no LOGIN until it's entered again.
     if (this.isRefused(email)) throw new LoginRefused(this.refusedText(email))
+    if (this.waitingForWeb(email)) throw new LoginRefused(webWords(this.serviceName(email)))
     const key = `account:${email}`
     const secret = this.deps.secrets.get(key)
     if (!secret) throw new Error(this.deps.secrets.has(key) && !this.deps.secrets.available() ? KEYRING_SHUT : SECRET_GONE)
@@ -844,6 +894,11 @@ export class MailService {
   private refuse(email: string): void {
     if (!this.emails().includes(email)) return
     this.store.setMeta(`refused:${email}`, '1')
+    this.leaveAlone(email, this.refusedText(email))
+  }
+
+  /** No more tries, by a pass or the watch, and [said] beside the account. */
+  private leaveAlone(email: string, said: string): void {
     this.stopRetrying(email)
     const rewatch = this.rewatches.get(email)
     if (rewatch?.timer) clearTimeout(rewatch.timer)
@@ -851,12 +906,33 @@ export class MailService {
     const watch = this.watchers.get(email)
     if (watch) this.endWatch(watch)
     this.watchers.delete(email)
-    this.statusOf(email).error = this.refusedText(email)
+    this.statusOf(email).error = said
     this.deps.changed()
+  }
+
+  /** Until when an account Gmail wants signed in to on its website is left alone, if it is. Kept in
+   *  the store, so a restart waits too. */
+  private webWaitUntil(email: string): number | null {
+    const saved = this.store.meta(`web-sign-in:${email}`)
+    return saved === null ? null : Number(saved)
+  }
+
+  private waitingForWeb(email: string): boolean {
+    return (this.webWaitUntil(email) ?? 0) > this.deps.now()
+  }
+
+  /** As a refused password, for a while only: the password is right, and works again once the person
+   *  has signed in on the website. Then a pass tries once more, and one that gets through starts the
+   *  watch again. */
+  private waitForWeb(email: string): void {
+    if (!this.emails().includes(email)) return
+    this.store.setMeta(`web-sign-in:${email}`, String(this.deps.now() + WEB_SIGN_IN_WAIT_MS))
+    this.leaveAlone(email, webWords(this.serviceName(email)))
   }
 
   removeAccount(email: string): void {
     this.store.deleteMeta(`refused:${email}`)
+    this.store.deleteMeta(`web-sign-in:${email}`)
     this.saveEmails(this.emails().filter((e) => e !== email))
     this.removals.set(email, (this.removals.get(email) ?? 0) + 1)
     const watch = this.watchers.get(email)
@@ -942,7 +1018,8 @@ export class MailService {
     if (this.config(email).signIn === 'microsoft') {
       if (refusedLogin(error)) this.tokens.delete(email)
       if (error instanceof SignInExpired) this.refuse(email)
-    } else if (refusedLogin(error)) this.refuse(email)
+    } else if (webSignIn(error)) this.waitForWeb(email)
+    else if (refusedLogin(error)) this.refuse(email)
     this.deps.failed?.({ account: email, provider: this.config(email).provider, doing, error, ms: performance.now() - started, idle })
   }
 
@@ -957,6 +1034,10 @@ export class MailService {
     const status = this.statusOf(email)
     if (this.isRefused(email)) {
       status.error = this.refusedText(email)
+      return void this.deps.changed()
+    }
+    if (this.waitingForWeb(email)) {
+      status.error = webWords(this.serviceName(email))
       return void this.deps.changed()
     }
     // Asked for while one runs, by waking, the window coming back or the button, it goes again once
@@ -998,7 +1079,7 @@ export class MailService {
 
   private watch(email: string): void {
     const open = this.deps.openWatcher
-    if (!open || !this.watching || this.watchers.has(email) || this.isRefused(email)) return
+    if (!open || !this.watching || this.watchers.has(email) || this.isRefused(email) || this.waitingForWeb(email)) return
     const mine: Watch = { stopped: false, watcher: null, settle: null }
     this.watchers.set(email, mine)
     const started = performance.now()
@@ -1037,7 +1118,7 @@ export class MailService {
       if (mine.watcher) background(mine.watcher.close())
       if (this.watchers.get(email) !== mine) return // stopped, or a newer watch has taken over
       this.watchers.delete(email)
-      if (!this.watching || !this.emails().includes(email) || this.isRefused(email)) return
+      if (!this.watching || !this.emails().includes(email) || this.isRefused(email) || this.waitingForWeb(email)) return
       const rewatch = this.rewatches.get(email) ?? { losses: 0, timer: null }
       this.rewatches.set(email, rewatch)
       if (rewatch.timer) return
@@ -1111,6 +1192,8 @@ export class MailService {
           if (mail.arrived <= holdFrom || binOf(mail.labels) > 0) return
           const current = this.settings() // a sender blocked or muted meanwhile counts
           if (isVip(mail.from.address, current.blocked)) return void blocked.push(id)
+          // Back from Trash or Spam, or moved back by another app: a new UID, but not new mail.
+          if (this.store.holdsElsewhere(email, id, mail)) return
           if (mail.from.address) senders.push(mail.from.address)
           // Where the rules left it: filed away, or read, it isn't news.
           const left = ruled ? this.store.visibleState(id) : null
@@ -1130,6 +1213,11 @@ export class MailService {
       status.syncedAt = this.deps.now()
       status.error = null
       this.stopRetrying(email)
+      // Let in again after Gmail wanted a sign-in on its website: the watch starts again too.
+      if (this.webWaitUntil(email) !== null) {
+        this.store.deleteMeta(`web-sign-in:${email}`)
+        this.watch(email)
+      }
     } catch (e) {
       const service = this.serviceName(email)
       // Cut short on purpose: the pass that follows says how it went.
@@ -1378,14 +1466,21 @@ export class MailService {
       const { gmail } = this.config(email)
       if (action.kind === 'label' && !gmail) throw new Error('Only Gmail has labels. Use Move instead.')
       if (action.kind === 'move' && !this.folders(email).includes(action.to)) throw new Error("That folder isn't there any more.")
-      const states = mine.flatMap((ref) => {
-        const found = touched(action, this.store.visibleMail(ref, now, reachesBins(action)), gmail)
-        // In the inbox only because a reminder brought it back, it's archived by letting the reminder
-        // go: on a service with folders, archiving would move your own copy out of Sent.
-        return action.kind === 'archive' && this.store.reminder(ref)?.fired && !found.some((s) => s.labels.includes(INBOX)) ? [] : found
-      })
-      this.change(email, states, action, group, wait)
-      if (endsSnooze(action)) this.endSnoozes(group, email, mine, states.length > 0, now + wait)
+      // On Gmail a label is where mail is moved to: Move puts it on and takes the thread out of the
+      // inbox, as Gmail's and Edison's Move do, as one change for Undo.
+      const steps: MailAction[] = gmail && action.kind === 'move' ? [{ kind: 'label', label: action.to, add: true }, { kind: 'archive' }] : [action]
+      let touchedAny = false
+      for (const step of steps) {
+        const states = mine.flatMap((ref) => {
+          const found = touched(step, this.store.visibleMail(ref, now, reachesBins(step)), gmail)
+          // In the inbox only because a reminder brought it back, it's archived by letting the reminder
+          // go: on a service with folders, archiving would move your own copy out of Sent.
+          return step.kind === 'archive' && this.store.reminder(ref)?.fired && !found.some((s) => s.labels.includes(INBOX)) ? [] : found
+        })
+        this.change(email, states, step, group, wait)
+        touchedAny ||= states.length > 0
+      }
+      if (endsSnooze(action)) this.endSnoozes(group, email, mine, touchedAny, now + wait)
       if (action.kind === 'read') mine.forEach((ref) => this.store.seeReminder(ref))
     }
     return group
@@ -2468,10 +2563,12 @@ export class MailService {
       this.logFailure(account, 'send', e, started)
       const draft = due()
       if (!draft) return null
-      this.store.saveDraft(e instanceof NeverLeft
-        ? { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: 'Waiting for a connection.' }
+      // Gmail wanting a sign-in on its website first is waited out, as it is for reading mail.
+      const waits = e instanceof NeverLeft || webSignIn(e)
+      this.store.saveDraft(waits
+        ? { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: e instanceof NeverLeft ? 'Waiting for a connection.' : webWords(this.serviceName(account)) }
         : { ...draft, state: 'failed', sendAt: null, error: describeSendFailure(e) })
-      if (!(e instanceof NeverLeft)) this.note(draft.account, SEND_FAILED)
+      if (!waits) this.note(draft.account, SEND_FAILED)
       this.deps.changed()
       return null
     }
@@ -2545,26 +2642,17 @@ export class MailService {
     return gmailThreadUrl(email, thread)
   }
 
+  /** The settings read last, with the stored text they were read from. They're asked for several
+   *  times for each message stored, and a signature's pictures can make that text megabytes long, so
+   *  they're read again only once it has changed. Nothing changes them in place. */
+  private lastSettings: { from: string | null; settings: Settings } | null = null
+
   settings(): Settings {
-    try {
-      const saved = JSON.parse(this.store.meta('settings') ?? '{}') as Partial<Settings>
-      // "Compact" rows, from before the list counted lines, were rows with one line of the message.
-      const lines = saved.previewLines ?? ((saved as { density?: string }).density === 'compact' ? 1 : DEFAULT_SETTINGS.previewLines)
-      const batch = { ...DEFAULT_SETTINGS.batch, ...saved.batch }
-      // Saved before there was a switch: no times meant mail came as it arrived, and still does.
-      batch.live = saved.batch?.live === true || batch.times.length === 0
-      const signed = saved.signatures === undefined ? migratedSignatures(saved.identities ?? {}) : {}
-      const merged = { ...DEFAULT_SETTINGS, ...saved, ...signed, batch, previewLines: lines, summary: cleanSummary({ ...DEFAULT_SETTINGS.summary, ...saved.summary }) }
-      const filledIn = ([email, who]: [string, Partial<Identity>]): [string, Identity] =>
-        [email, { name: '', signature: '', aliases: [], color: '', notify: true, ...who }]
-      // A choice of sidebar entries saved before one of them existed gets it now, in its usual place.
-      return {
-        ...merged, sidebar: cleanSidebar(merged.sidebar), keys: isKeySet(merged.keys) ? merged.keys : 'edison', keyChanges: cleanAllChanges(merged.keyChanges),
-        identities: Object.fromEntries(Object.entries(merged.identities).map(filledIn))
-      }
-    } catch {
-      return DEFAULT_SETTINGS
-    }
+    const stored = this.store.meta('settings')
+    if (this.lastSettings && this.lastSettings.from === stored) return this.lastSettings.settings
+    const settings = readSettings(stored)
+    this.lastSettings = { from: stored, settings }
+    return settings
   }
 
   private saveSettings(settings: Settings): void {
@@ -2681,8 +2769,9 @@ export class MailService {
     const settings = this.settings()
     const edited = (from: string[]): string[] => editedSenders(from, addresses, on)
     // A full list kept its first ones and let the newest go, so a sender blocked looked blocked and wasn't.
-    const kept = cleanSenders(edited(list === 'vip' ? settings.batch.vip : list === 'summary' ? settings.summary.senders : settings[list]))
-    if (on && cleanSenders(addresses).some((who) => !kept.includes(who))) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
+    const before = cleanSenders(list === 'vip' ? settings.batch.vip : list === 'summary' ? settings.summary.senders : settings[list])
+    const after = cleanSenders(edited(before))
+    if (on && after.length > MOST_SENDERS && after.length > before.length) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
     if (list === 'vip') return this.saveBatch({ vip: edited(settings.batch.vip) })
     if (list === 'summary') return this.saveSummary({ senders: edited(settings.summary.senders) })
     this.saveSettings({ ...settings, [list]: cleanSenders(edited(settings[list])) })
@@ -2785,7 +2874,7 @@ export class MailService {
           next = { ...next, summary: cleanSummary({ ...next.summary, ...summarySettings(value) }) }
           retime = true
         } else if (key === 'unsubscribed') {
-          next = { ...next, unsubscribed: cleanSenders(texts(value, 5000, 320)) }
+          next = { ...next, unsubscribed: cleanSenders(texts(value, MOST_LISTED, 320)) }
         } else if (key === 'identities') {
           if (!isObject(value)) continue
           const identities: Record<string, Identity> = {}
