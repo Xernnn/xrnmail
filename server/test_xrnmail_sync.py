@@ -57,6 +57,7 @@ class SyncServerTest(unittest.TestCase):
         srv.failures.clear()
         srv.checking.clear()
         srv.auth_cache.clear()
+        srv.presence.clear()
         self.httpd = LoopbackServer(("127.0.0.1", 0), srv.Handler)
         self.httpd.daemon_threads = True
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -289,6 +290,92 @@ class SyncServerTest(unittest.TestCase):
                 time.sleep(0.1)
         self.assertIn("caller left a long-poll", log.getvalue())
 
+    # Which device is in use
+
+    def here(self, device, **kw):
+        return self.call("PUT", "/presence", {"device": device}, **kw)
+
+    def seen(self, **kw):
+        status, body, _ = self.call("GET", "/presence", **kw)
+        self.assertEqual(status, 200)
+        return json.loads(body)
+
+    def test_a_device_in_use_is_told_of_by_how_long_ago_it_said_so(self):
+        self.assertEqual(self.seen(), {})
+        now = 1000.0
+        with unittest.mock.patch.object(srv, "steady_clock", lambda: now):
+            self.assertEqual(self.here("phone")[0], 200)
+            now = 1030.5
+            self.assertEqual(self.call("PUT", "/xrnmail/presence", {"device": "laptop"})[0], 200)
+            now = 1031.0
+            self.assertEqual(self.seen(), {"phone": 31000, "laptop": 500})
+            self.here("phone")
+            self.assertEqual(self.seen(), {"phone": 0, "laptop": 500})
+
+    def test_a_device_not_in_use_for_a_while_is_left_out(self):
+        now = 1000.0
+        with unittest.mock.patch.object(srv, "steady_clock", lambda: now):
+            self.here("phone")
+            now += srv.PRESENCE_KEEP_S
+            self.assertEqual(self.seen(), {"phone": srv.PRESENCE_KEEP_S * 1000})
+            now += 1
+            self.assertEqual(self.seen(), {})
+
+    def test_presence_is_each_users_own(self):
+        self.here("phone")
+        self.assertEqual(self.seen(user="other"), {})
+        self.here("laptop", user="other")
+        self.assertEqual(list(self.seen()), ["phone"])
+
+    def test_presence_is_never_on_disk_or_in_the_document(self):
+        self.put(document(), '"0"')
+        before = {p: os.stat(p).st_mtime_ns for p in self.files()}
+        self.here("phone")
+        self.seen()
+        self.assertEqual({p: os.stat(p).st_mtime_ns for p in self.files()}, before)
+        status, body, headers = self.call("GET", "/state")
+        self.assertEqual((json.loads(body), headers["ETag"]), (document(), '"1"'))
+
+    def files(self):
+        return [os.path.join(d, n) for d, _, names in os.walk(self.tmp.name) for n in names]
+
+    def test_only_the_two_devices_are_noted_and_only_in_a_small_body(self):
+        for bad in ({"device": "tablet"}, {"device": ["phone"]}, {"device": None}, {}, ["phone"], "phone", None):
+            raw = json.dumps(bad).encode()
+            self.assertEqual(self.call("PUT", "/presence", raw, raw=True)[0], 400, bad)
+        self.assertEqual(self.call("PUT", "/presence", b"phone", raw=True)[0], 400)
+        self.assertEqual(self.call("PUT", "/presence", b"[" * 1000, raw=True)[0], 400)
+        self.assertEqual(self.call("PUT", "/presence", {"device": "phone", "x": "x" * srv.MAX_PRESENCE_BODY})[0], 413)
+        self.assertEqual(self.call("PUT", "/presence")[0], 413)
+        self.assertEqual(srv.presence, {})
+
+    def test_a_page_on_another_site_cant_say_a_device_is_in_use(self):
+        self.assertEqual(self.here("phone", headers={"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(srv.presence, {})
+
+    def test_presence_neither_ends_a_long_poll_nor_waits_for_the_documents_lock(self):
+        self.put(document(), '"0"')
+        got = {}
+
+        def poll():
+            start = time.monotonic()
+            got["status"] = self.call("GET", "/state?wait=1", headers={"If-None-Match": '"1"'})[0]
+            got["took"] = time.monotonic() - start
+
+        waiting = threading.Thread(target=poll)
+        with unittest.mock.patch.object(srv, "read_state", wraps=srv.read_state) as read:
+            waiting.start()
+            time.sleep(0.3)
+            self.here("phone")
+            self.seen()
+            waiting.join(5)
+            self.assertEqual(read.call_count, 1, "the long-poll slept through it")
+        self.assertEqual(got["status"], 304)
+        self.assertGreaterEqual(got["took"], 1)
+        with srv.lock:  # a slow write of the document, say
+            self.assertEqual(self.here("laptop", timeout=3)[0], 200)
+            self.assertEqual(sorted(self.seen(timeout=3)), ["laptop", "phone"])
+
     # Earlier copies
 
     def test_earlier_copies_can_be_listed_and_fetched(self):
@@ -519,9 +606,12 @@ class SyncServerTest(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 5)
 
     def test_everything_needs_the_login_except_health(self):
-        for path in ("/state", "/versions", "/versions/1", "/update/app.json"):
+        for path in ("/state", "/presence", "/versions", "/versions/1", "/update/app.json"):
             self.assertEqual(self.call("GET", path, password=None)[0], 401, path)
             self.assertEqual(self.call("GET", path, password="wrong")[0], 401, path)
+        self.assertEqual(self.here("phone", password=None)[0], 401)
+        self.assertEqual(self.here("phone", password="wrong")[0], 401)
+        self.assertEqual(srv.presence, {})
         self.assertEqual(self.put(document(), '"0"', password="wrong")[0], 401)
         self.assertEqual(self.call("GET", "/health", password=None)[0], 200)
 
@@ -696,6 +786,15 @@ class SyncServerTest(unittest.TestCase):
         status, body, _ = self.device_call(f"Bearer {token}", "198.18.7.1", path="/xrnmail/state")
         self.assertEqual(200, status)
         self.assertEqual(self.device_call("Basic " + base64.b64encode(b"owner:secret").decode(), "198.18.7.1")[1], body, "owner's, as the password reads them")
+
+    def test_a_device_token_says_its_device_is_in_use_and_one_for_other_services_cant(self):
+        (token, entry), (elsewhere, other) = self.a_token(), self.a_token(services=("xrnrule",))
+        self.write_tokens([entry, other])
+        said = {"method": "PUT", "path": "/presence", "body": b'{"device": "phone"}'}
+        self.assertEqual(403, self.bearer(elsewhere, "198.18.7.9", **said))
+        self.assertEqual({}, self.seen())
+        self.assertEqual(200, self.bearer(token, "198.18.7.9", **said))
+        self.assertEqual(["phone"], list(self.seen()))
 
     def test_a_token_for_other_services_is_refused_and_guessed_nothing(self):
         token, entry = self.a_token(services=("xrnrule", "xrnnote"))

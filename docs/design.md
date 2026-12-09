@@ -853,6 +853,15 @@ again: each wrong login counts towards the server's lockout. The laptop shares r
 (`until`, `at`: the date of the message they were set on, `fired`), and keeps the day's Deliver now
 releases, letting in what was waiting at each of the phone's.
 
+### Which device is in use
+
+So new mail needn't sound on both, each device says when it's in use: `PUT /presence` with
+`{"device": "laptop"}` or `"phone"`, once a minute while it is. `GET /presence` answers how long ago
+each last did, `{"laptop": 12000, "phone": 95000}`, in milliseconds by the server's own clock, so the
+two devices' clocks never have to agree; one that hasn't for ten minutes isn't in it. It's the
+server's memory only, gone when it restarts: never on disk, never in the document, and no wait on
+`/state` ends for it. The login is `/state`'s.
+
 ## Reading what's quoted
 
 Most of a reply is what it quotes. `splitQuoted` finds where a plain message starts quoting, walking
