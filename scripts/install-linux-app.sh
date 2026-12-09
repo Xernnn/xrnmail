@@ -53,7 +53,7 @@ Type=Application
 Name=xrnmail
 GenericName=Mail
 Comment=All your mail accounts in one place, delivered in batches
-Keywords=mail;email;inbox;
+Keywords=email;inbox;
 Exec=env NO_CLEANUP=1 "TMPDIR=${UNPACK_DIR}" "${TARGET}" --appimage-extract-and-run %U
 Icon=${ICON_DIR}/${APP_ID}.png
 Terminal=false

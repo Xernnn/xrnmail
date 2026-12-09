@@ -27,7 +27,7 @@ describe('the launcher the install writes', () => {
   it('is found as a mail app, takes mail links and mail files, and has New Message', () => {
     const main = group(entry(), 'Desktop Entry')
     expect(main).toMatchObject({
-      GenericName: 'Mail', Keywords: 'mail;email;inbox;', MimeType: 'x-scheme-handler/mailto;message/rfc822;', 'X-GNOME-UsesNotifications': 'true',
+      GenericName: 'Mail', Keywords: 'email;inbox;', MimeType: 'x-scheme-handler/mailto;message/rfc822;', 'X-GNOME-UsesNotifications': 'true',
       Actions: 'NewMessage;', Categories: 'Network;Email;', StartupWMClass: 'xrnmail'
     })
     // Run from an unpacked copy in the cache, never the FUSE mount (see the script).
