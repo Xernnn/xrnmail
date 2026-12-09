@@ -675,6 +675,19 @@ Writing and acting on mail gave strangers new things to aim at, so:
   token (`solo.ts` `file`), as `Letter.tsx`: the reader with nothing to archive, flag or move, behind
   the same walls as mail. The page's calls for it (details, attachments, View original) use a number
   below zero, so they can't be taken for a stored message's, and it's let go when the window closes.
+- **A PDF or a picture is looked at in a window that reaches nothing.** `look.ts` takes a file whose
+  name and bytes both say PDF (`%PDF-`), PNG, JPEG, GIF, WebP or BMP; anything else, and a name the
+  bytes don't bear out, goes the way above. SVG isn't among them, as it can run scripts, nor TIFF or
+  HEIC, which Chromium doesn't draw. The window's bar (`Look.tsx`, solo `look`) is the app's page,
+  with Save and Open in another app. The file is a `WebContentsView` under it, in a session of its
+  own kept in memory (`xrnmail-look`): no preload, no Node, sandboxed, scripts and plugins only for
+  a PDF. That session serves the file at `xrnlook://<token>/<name>`, a random token forgotten with
+  its window, and its `onBeforeRequest` cancels every request but that file and the PDF viewer's own
+  pages (`chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/`, `chrome://resources/`), whatever the
+  scheme. Every contents made in it (`web-contents-created`) is held in place: no new windows, no
+  navigation, no redirects, no webviews, permissions refused, and nothing handed to the browser, so
+  a link in a PDF does nothing. The viewer's own download button is caught by `will-download` and
+  saved as Save is. At most eight are open at once.
 - **Blocking** matches the `From` address, which a sender writes, so it's a filter for nuisances and not
   a security wall. Mail it catches goes to Trash, where it can still be found.
 
@@ -863,7 +876,11 @@ The window is laid out as Edison Mail for Mac's is, rebuilt in this code from wh
   other so a name keeps its room: side by side, with the scrollbar a list with labels has, they cut
   "Recently Seen" and "Bills & Receipts" short at the sidebar's own width. The choice is a setting
   (`shared/sidebar.ts`). It's made whole each time it's read, so an entry a later version adds turns
-  up after the one it follows, shown, in a choice saved before it existed. Each account's own labels
+  up after the one it follows, shown, in a choice saved before it existed. A saved search (`saved`,
+  at most 50, each an `id`, a name and the search's words) is a place of its own, `search:<id>`, in
+  the same order and hidden lists, after the folders when it's new; it lists what the search box
+  finds for those words, and its count is the threads it finds unread (`searchUnread`), sent with the
+  overview. The sidebar is the laptop's own, so saved searches aren't shared with the phone. Each account's own labels
   or folders are switches there too, kept by account in the same setting: an order among siblings,
   so a label moves with what's inside it, and the ones hidden. What's listed is what the server lists
   on each pass (`MailSource.folders`: an account's own folders, or on Gmail its labels, which IMAP
