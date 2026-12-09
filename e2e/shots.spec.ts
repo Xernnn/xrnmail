@@ -440,7 +440,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await signIn(run)
     await page.getByLabel('Search').fill('from:daotao newer_than:7d')
     await page.locator('.threads').getByText('Lịch thi bổ sung').waitFor()
-    await page.getByRole('button', { name: 'Save search' }).click()
+    await page.getByRole('button', { name: 'Keep in sidebar' }).click()
     await page.getByRole('dialog', { name: 'Save Search' }).getByLabel('Name').fill('Uni this week')
     await new Promise((resolve) => setTimeout(resolve, 300))
     await page.screenshot({ path: `${folder}/${colorScheme}-save-search.png` })
