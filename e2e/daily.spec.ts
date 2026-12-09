@@ -2337,7 +2337,7 @@ test('a search saved in the sidebar: its own place with its unread count, arrang
 
   await page.getByLabel('Search').fill('from:canvas newer_than:7d')
   await expect(page.locator('.threads .thread')).toHaveCount(2)
-  await page.getByRole('button', { name: 'Save search' }).click()
+  await page.getByRole('button', { name: 'Keep in sidebar' }).click()
   const dialog = page.getByRole('dialog', { name: 'Save Search' })
   await expect(dialog.getByLabel('Search')).toHaveValue('from:canvas newer_than:7d')
   await dialog.getByLabel('Name').fill('Canvas')

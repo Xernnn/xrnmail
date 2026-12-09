@@ -1307,7 +1307,7 @@ export function App(): ReactNode {
                 }
               }} />
             {searching && (
-              <button className="search-clear" aria-label="Save search" title="Save search"
+              <button className="search-clear" aria-label="Keep in sidebar" title="Keep in sidebar"
                 onClick={() => setSavingSearch({ search: { id: crypto.randomUUID().slice(0, 8), name: search.trim(), text: search.trim() }, isNew: true })}>
                 <BookmarkPlus size={14} aria-hidden="true" />
               </button>
