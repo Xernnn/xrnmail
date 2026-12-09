@@ -4,6 +4,8 @@ export type Solo =
   | { kind: 'thread'; account: string; thread: string; bins: boolean }
   | { kind: 'draft'; id: number }
   | { kind: 'file'; file: string }
+  /** The bar over an attachment being looked at. */
+  | { kind: 'look'; look: string }
 
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -11,6 +13,7 @@ const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function soloQuery(solo: Solo): Record<string, string> {
   if (solo.kind === 'draft') return { solo: 'draft', draft: String(solo.id) }
   if (solo.kind === 'file') return { solo: 'file', file: solo.file }
+  if (solo.kind === 'look') return { solo: 'look', look: solo.look }
   return { solo: 'thread', account: solo.account, thread: solo.thread, ...(solo.bins ? { bins: '1' } : {}) }
 }
 
@@ -31,9 +34,13 @@ export function soloFrom(search: string): Solo | null {
     const file = query.get('file') ?? ''
     return TOKEN.test(file) ? { kind, file } : null
   }
+  if (kind === 'look') {
+    const look = query.get('look') ?? ''
+    return TOKEN.test(look) ? { kind, look } : null
+  }
   return null
 }
 
 /** A thread or a draft has one window: asking for it again brings that one forward. */
 export const soloKey = (solo: Solo): string =>
-  solo.kind === 'draft' ? `draft:${solo.id}` : solo.kind === 'file' ? `file:${solo.file}` : `thread:${solo.account}/${solo.thread}`
+  solo.kind === 'draft' ? `draft:${solo.id}` : solo.kind === 'file' ? `file:${solo.file}` : solo.kind === 'look' ? `look:${solo.look}` : `thread:${solo.account}/${solo.thread}`

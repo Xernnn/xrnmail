@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { rawMail } from '../tests/fake-gmail'
-import { jar, pdf, png } from '../tests/files'
+import { jar, pagePdf, pdf, png } from '../tests/files'
 import { later, launch, ME, signIn, type Running } from './app'
 import { png as photo } from './pictures'
 
@@ -144,7 +146,7 @@ test('Send & Archive: the thread leaves the inbox as the reply goes, and Undo br
   await box.getByRole('button', { name: 'Send & Archive' }).click()
   await expect(box).toHaveCount(0)
   await expect(threads.getByText('Lunch plans')).toHaveCount(0)
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   box = composer(page)
   await expect(box.getByLabel('Message')).toHaveText('Yes please')
   await expect(threads.getByText('Lunch plans')).toBeVisible()
@@ -223,7 +225,7 @@ test('undoing a send calls it back with everything intact', async () => {
   await box.getByLabel('Subject').fill('Oops')
   await box.getByLabel('Message').fill('Not yet')
   await box.getByRole('button', { name: 'Send', exact: true }).click()
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(composer(page).getByLabel('Subject')).toHaveValue('Oops')
   await expect(composer(page).getByLabel('Message')).toHaveText('Not yet')
   await new Promise((resolve) => setTimeout(resolve, 11_000))
@@ -1764,7 +1766,7 @@ test('snoozing takes a thread away until its time, and it can be found meanwhile
   await page.getByRole('button', { name: 'Snoozed', exact: true }).click()
   await expect(page.locator('.threads').getByText('Later please')).toBeVisible()
   await page.getByRole('button', { name: 'Inbox', exact: true }).click()
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(page.locator('.threads').getByText('Later please')).toBeVisible()
 })
 
@@ -1824,7 +1826,7 @@ test('Snoozed says when each thread comes back, and Unsnooze brings one back now
   await tools.getByRole('button', { name: 'Unsnooze' }).click()
   await expect(page.getByRole('status')).toHaveText(/^Unsnoozed/)
   await expect(list.getByText('Later please')).toHaveCount(0)
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(list.getByText('Later please')).toBeVisible()
 
   await list.getByText('Also later').click({ button: 'right' })
@@ -1921,7 +1923,7 @@ test('flags and labels reach Gmail', async () => {
 test('attachments: saved exactly, opened only when safe', async () => {
   run = await launch()
   const { page, gmail } = run
-  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: pdf() } }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: pdf() }, attachments: [{ name: 'notes.txt', type: 'text/plain', body: 'step one' }] }), { arrived: earlier(5) })
   gmail.add(rawMail({ subject: 'Trap', attachment: { name: 'totally-a-photo.desktop', type: 'application/x-desktop', body: '[Desktop Entry]\nExec=rm -rf ~' } }), { arrived: earlier(4) })
   // A Java program named as a PDF: xdg-open goes by the bytes, and would run it with java -jar.
   gmail.add(rawMail({ subject: 'Bill', attachment: { name: 'invoice.pdf', type: 'application/pdf', body: jar() } }), { arrived: earlier(3) })
@@ -1930,7 +1932,7 @@ test('attachments: saved exactly, opened only when safe', async () => {
   await page.getByRole('button', { name: 'Save report.pdf' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   expect(readFileSync(run.savedTo).equals(pdf())).toBe(true)
-  await page.getByRole('button', { name: /^report\.pdf/ }).click()
+  await page.getByRole('button', { name: /^notes\.txt/ }).click()
   await expect.poll(run.openedFiles).toHaveLength(1)
   await page.locator('.threads').getByText('Bill', { exact: true }).click()
   await page.getByRole('button', { name: /^invoice\.pdf/ }).click()
@@ -1951,17 +1953,87 @@ test('attachments: saved exactly, opened only when safe', async () => {
   for (const options of dialogs) expect(options.properties).toContain('showOverwriteConfirmation')
 })
 
+/** What the look windows' views are showing, read from the main process. */
+const looking = (run: Running): Promise<{ url: string; partition: boolean }[]> => run.app.evaluate(({ session, webContents }) =>
+  webContents.getAllWebContents().filter((c) => c.getURL().startsWith('xrnlook:'))
+    .map((c) => ({ url: c.getURL(), partition: c.session !== session.defaultSession && c.session.storagePath === null })))
+
+/** The look window's two pages, its bar and the file under it, once both are there. */
+async function lookWindow(run: Running): Promise<{ bar: Page; view: Page }> {
+  await expect.poll(() => run.app.windows().filter((w) => w.url().includes('solo=look') || w.url().startsWith('xrnlook:')).length).toBe(2)
+  const pages = run.app.windows()
+  return { bar: pages.find((w) => w.url().includes('solo=look')) as Page, view: pages.find((w) => w.url().startsWith('xrnlook:')) as Page }
+}
+
+test('a PDF or a picture opens in a window of the app\'s, with Save beside it, and reaches nothing', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  const report = pagePdf(['Exam timetable', 'Room 204, 8:00'])
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: report }, attachments: [{ name: 'photo.png', type: 'image/png', body: png([200, 60, 60]) }] }), { arrived: earlier(5) })
+  await signIn(run)
+  await page.locator('.threads').getByText('Files').click()
+  await page.getByRole('button', { name: /^report\.pdf/ }).click()
+  const { bar, view } = await lookWindow(run)
+  await expect(bar.locator('.look-bar .file-name')).toHaveText('report.pdf')
+  await expect(bar.locator('.look-bar')).toContainText(/\d+ (B|KB)/)
+  expect(await looking(run)).toEqual([{ url: expect.stringMatching(/^xrnlook:\/\/[0-9a-f-]{36}\/report\.pdf$/), partition: true }])
+  expect(await run.openedFiles()).toEqual([]) // not handed to another app
+
+  // Save writes the file as it came; so does the PDF viewer's own download button.
+  await bar.getByRole('button', { name: 'Save' }).click()
+  await expect(bar.getByRole('status')).toHaveText('Saved')
+  expect(readFileSync(run.savedTo).equals(report)).toBe(true)
+  rmSync(run.savedTo)
+  await expect.poll(() => view.frames().find((f) => f.url().startsWith('chrome-extension:'))).toBeTruthy()
+  await view.frames().find((f) => f.url().startsWith('chrome-extension:'))?.locator('#save').click()
+  await expect.poll(() => existsSync(run.savedTo)).toBe(true)
+  expect(readFileSync(run.savedTo).equals(report)).toBe(true)
+
+  // Whatever the file's page asks for, nothing leaves: no request, no window, no browser, no page.
+  let hits = 0
+  const listener = createServer((_request, response) => { hits += 1; response.end('x') })
+  const port = await new Promise<number>((resolve) => listener.listen(0, '127.0.0.1', () => resolve((listener.address() as AddressInfo).port)))
+  const tried = await run.app.evaluate(async ({ session, webContents }, at) => {
+    const shown = webContents.getAllWebContents().find((c) => c.getURL().startsWith('xrnlook:'))
+    if (!shown) return 'none'
+    const url = `http://127.0.0.1:${at}`
+    const fetched = await shown.executeJavaScript(`fetch('${url}/a').then(() => 'reached', () => 'refused')`)
+    await shown.executeJavaScript(`new Image().src = '${url}/b.png'; window.open('${url}/c'); location.href = '${url}/d'; null`)
+    // The session itself, asked directly, as anything in it would be.
+    const direct = await session.fromPartition('xrnmail-look').fetch(`${url}/e`).then(() => 'reached', () => 'refused')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return `${fetched} ${direct} ${shown.getURL().startsWith('xrnlook:') ? 'stayed' : 'left'}`
+  }, port)
+  listener.close()
+  expect(tried).toBe('refused refused stayed')
+  expect(hits).toBe(0)
+  expect(await run.opened()).toEqual([])
+
+  // Open in another app goes through the same checks as ever, and Esc closes the window.
+  await bar.getByRole('button', { name: 'Open in another app' }).click()
+  await expect.poll(run.openedFiles).toHaveLength(1)
+  await bar.keyboard.press('Escape').catch(() => undefined) // the window goes before the key comes up
+  await expect.poll(() => looking(run)).toEqual([])
+  await expect.poll(() => run.app.windows().length).toBe(1)
+
+  // A picture the same way, drawn by Chromium.
+  await page.getByRole('button', { name: /^photo\.png/ }).click()
+  const picture = await lookWindow(run)
+  await expect(picture.bar.locator('.look-bar .file-name')).toHaveText('photo.png')
+  expect(await looking(run)).toEqual([{ url: expect.stringMatching(/\/photo\.png$/), partition: true }])
+})
+
 // Opened files waited in the temporary folder until a clean quit, and a crash left them for good.
 test('an attachment opened isn\'t left on disk by a crash: the next start takes it away', async () => {
   run = await launch()
   const { page, gmail, smtp } = run
-  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: pdf() } }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'notes.txt', type: 'text/plain', body: 'step one' } }), { arrived: earlier(5) })
   await signIn(run)
   await page.locator('.threads').getByText('Files').click()
-  await page.getByRole('button', { name: /^report\.pdf/ }).click()
+  await page.getByRole('button', { name: /^notes\.txt/ }).click()
   await expect.poll(run.openedFiles).toHaveLength(1)
   const [opened = ''] = await run.openedFiles()
-  expect(readFileSync(opened).equals(pdf())).toBe(true)
+  expect(readFileSync(opened, 'utf8')).toBe('step one')
   // Ended the way a crash ends it, with nothing let to tidy up.
   const ended = new Promise((resolve) => run.app.process().once('exit', resolve))
   run.app.process().kill('SIGKILL')
@@ -2250,6 +2322,71 @@ test('Edit Menu: the sidebar\'s entries are hidden, moved by button and by dragg
   await expect(side.getByRole('button', { name: 'Sent', exact: true })).toBeVisible()
   expect(await names(2)).toEqual(['Sent', 'Unread', 'Today', 'Pinned', 'Flagged', 'Summary', 'Snoozed', 'Reminders', 'Attachments', 'Drafts', 'Spam', 'Trash', 'Archive', 'Recently Seen'])
   expect(await names(3)).toEqual(['Subscriptions', 'Travel', 'Packages', 'Bills & Receipts'])
+})
+
+test('a search saved in the sidebar: its own place with its unread count, arranged in Edit Menu, changed and deleted', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Quiz 3 opens', from: 'Canvas <notifications@canvas.example>' }), { arrived: earlier(30), flags: ['\\Seen'] })
+  gmail.add(rawMail({ subject: 'Quiz 4 opens', from: 'Canvas <notifications@canvas.example>' }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Quiz 2 marks', from: 'Canvas <notifications@canvas.example>' }), { arrived: earlier(24 * 10) })
+  gmail.add(rawMail({ subject: 'Lunch?', from: 'Mai Tran <mai@example.com>' }), { arrived: earlier(4) })
+  await signIn(run)
+  const side = page.locator('.sidebar')
+  const names = async (): Promise<string[]> => (await side.locator('.nav-group').nth(2).locator('.nav-item .grow').allInnerTexts()).map((name) => name.trim())
+
+  await page.getByLabel('Search').fill('from:canvas newer_than:7d')
+  await expect(page.locator('.threads .thread')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Keep in sidebar' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Save Search' })
+  await expect(dialog.getByLabel('Search')).toHaveValue('from:canvas newer_than:7d')
+  await dialog.getByLabel('Name').fill('Canvas')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  // It's gone to at once: its name is the title, the search box is free, and only what's kept here is listed.
+  await expect(page.locator('.view-title')).toHaveText('Canvas')
+  await expect(page.getByLabel('Search')).toHaveValue('')
+  await expect(page.locator('.threads .thread')).toHaveText([/Quiz 4 opens/, /Quiz 3 opens/])
+  const canvas = side.getByRole('button', { name: /^Canvas/ })
+  await expect(canvas).toHaveClass(/\bon\b/)
+  await expect(canvas.locator('.nav-count')).toHaveText('1')
+  expect((await names()).at(-1)).toBe('Canvas') // after the folders
+  await page.locator('.threads').getByText('Quiz 4 opens').click()
+  await expect(canvas.locator('.nav-count')).toHaveCount(0) // read, so nothing unread left in it
+
+  // Edit Menu arranges it with the rest, and hides it.
+  await side.getByRole('button', { name: /^Inbox/ }).click()
+  await canvas.click({ button: 'right' })
+  await expect(page.getByRole('menuitem')).toHaveText(['Mark all as read', 'Edit Search…', 'Delete Search', 'Edit Menu'])
+  await page.getByRole('menuitem', { name: 'Edit Menu' }).click()
+  const folders = side.getByRole('list', { name: 'Folders' })
+  await expect(folders.getByRole('listitem').last()).toHaveText('Canvas')
+  await folders.getByRole('listitem').filter({ hasText: 'Canvas' }).dragTo(folders.getByRole('listitem').filter({ hasText: 'Today' }))
+  await side.getByRole('button', { name: 'Done' }).click()
+  expect((await names()).slice(0, 2)).toEqual(['Canvas', 'Today'])
+  await page.reload()
+  await expect(side.getByRole('button', { name: /^Canvas/ })).toBeVisible()
+  expect((await names()).slice(0, 2)).toEqual(['Canvas', 'Today'])
+
+  // Changed: what it searches for, and its name, where it is.
+  await side.getByRole('button', { name: /^Canvas/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Edit Search…' }).click()
+  const editing = page.getByRole('dialog', { name: 'Edit Search' })
+  await editing.getByLabel('Name').fill('All of Canvas')
+  await editing.getByLabel('Search').fill('from:canvas')
+  await editing.getByRole('button', { name: 'Save' }).click()
+  await side.getByRole('button', { name: /^All of Canvas/ }).click()
+  await expect(page.locator('.view-title')).toHaveText('All of Canvas')
+  await expect(page.locator('.threads .thread')).toHaveCount(3)
+  expect((await names()).slice(0, 2)).toEqual(['All of Canvas', 'Today'])
+
+  // Deleted, with Undo, and the inbox comes back in its place.
+  await side.getByRole('button', { name: /^All of Canvas/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete Search' }).click()
+  await expect(page.locator('.view-title')).toHaveText('Inbox')
+  await expect(side.getByRole('button', { name: /^All of Canvas/ })).toHaveCount(0)
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await expect(side.getByRole('button', { name: /^All of Canvas/ })).toBeVisible()
+  expect((await names()).slice(0, 2)).toEqual(['All of Canvas', 'Today'])
 })
 
 test('Edit Menu: every entry\'s whole name fits beside its switch and arrows, in both themes', async () => {

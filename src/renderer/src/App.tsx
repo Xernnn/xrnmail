@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react'
 import {
-  AlarmClockOff, Check, CheckSquare, Clock, CloudOff, Eraser, Filter, Flag, FolderInput, History, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Search as SearchIcon, SearchX,
-  SlidersHorizontal, Tag, Trash2, Undo2, Volume2, VolumeX, X
+  AlarmClockOff, BookmarkPlus, Check, CheckSquare, Clock, CloudOff, Eraser, Filter, Flag, FolderInput, History, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Search as SearchIcon, SearchX,
+  Pencil, SlidersHorizontal, Tag, Trash2, Undo2, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
   allInboxesUnread, IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type Rsvp, type Settings, type Subscription,
@@ -16,12 +16,12 @@ import { CantShow, Reader, type Panel, type ReplyKind } from './Reader'
 import { SettingsDialog, type Tab } from './Settings'
 import { follow, hintFor, keyList, keyName, keysFor, MODIFIERS, type KeyChanges, type KeyCommand, type KeySet, type Waiting } from '@shared/keys'
 import { ruleFrom, type RuleEdit } from '@shared/rules'
-import { cleanSidebar } from '@shared/sidebar'
+import { cleanSidebar, placeOf, savedAt, withoutSaved, withSaved, type SavedSearch, type SidebarChoice } from '@shared/sidebar'
 import { soloFrom } from '@shared/solo'
 import { COMPLETIONS } from '@shared/query'
 import { Welcome } from './Setup'
 import { landedWords, LatestSummary, ScheduleDialog, SummaryBar, SummaryNotice } from './Summary'
-import { NewFolderDialog } from './Labels'
+import { NewFolderDialog, SavedSearchDialog } from './Labels'
 import { ASSISTANT, labelsOf, Sidebar, THREADS, type View } from './Sidebar'
 
 const TAKES_AWAY = ['archive', 'trash', 'spam', 'forever', 'move']
@@ -155,6 +155,8 @@ export function App(): ReactNode {
   const [editingMenu, setEditingMenu] = useState(false)
   /** Edit Menu's New Label… or New Folder…, for the account it was asked from. */
   const [newFolder, setNewFolder] = useState<string | null>(null)
+  /** A search being saved to the sidebar, or one saved being changed. */
+  const [savingSearch, setSavingSearch] = useState<{ search: SavedSearch; isNew: boolean } | null>(null)
   /** The first sender going into the Summary asks when it should land. */
   const [scheduling, setScheduling] = useState<{ summary: SummarySettings; done(summary: SummarySettings | null): void } | null>(null)
   /** On a sender's page: who they are and how they send, and which side of Subscriptions it was opened from. */
@@ -739,6 +741,38 @@ export function App(): ReactNode {
     }
   }
 
+  /** The sidebar's places kept as chosen: shown at once, saved after. */
+  const keepSidebar = (choice: SidebarChoice): Promise<void> => {
+    setProfile((now) => (now ? { ...now, sidebar: choice } : now))
+    return window.mail.saveProfile({ sidebar: choice }).catch((e: unknown) => say(problem(e))).then(bump)
+  }
+
+  /** A search kept as a place in the sidebar, or one kept changed. A new one is gone to at once. */
+  const keepSaved = (search: SavedSearch, isNew: boolean): void => {
+    if (!profile) return
+    void keepSidebar(withSaved(profile.sidebar, search))
+    if (isNew || (view.kind === 'saved' && view.id === search.id)) go({ kind: 'saved', id: search.id, text: search.text })
+  }
+
+  /** A saved search let go of, with Undo. */
+  const dropSaved = (id: string): void => {
+    if (!profile) return
+    const before = profile.sidebar
+    const name = savedAt(before, placeOf({ id }))?.name ?? 'Search'
+    void keepSidebar(withoutSaved(before, id))
+    if (view.kind === 'saved' && view.id === id) go({ kind: 'inbox' })
+    setToast({ text: `Deleted ${name}`, undo: () => keepSidebar(before) })
+  }
+
+  /** A saved search's own part of its right-click menu. */
+  const savedMenu = (id: string): MenuEntry[] => {
+    const search = savedAt(profile?.sidebar ?? NO_CHOICE, placeOf({ id }))
+    return search ? [
+      { label: 'Edit Search…', icon: Pencil, run: () => setSavingSearch({ search, isNew: false }) },
+      { label: 'Delete Search', icon: Trash2, danger: true, run: () => dropSaved(id) }
+    ] : []
+  }
+
   /** Senders into the Summary or out of it. The first one in asks when it should land. The main
    *  process puts them in the list as it is then: two added one after the other both go in. */
   const summarize = async (addresses: string[], on: boolean): Promise<void> => {
@@ -958,7 +992,7 @@ export function App(): ReactNode {
       // The composer sits docked over the reader, so the list and the thread go on hearing keys
       // beside it; only what's pressed inside it is its own. A composer of its own is all its window has.
       const writing = Boolean(element.closest?.('.composer')) || SOLO?.kind === 'draft'
-      if (typing || settings || help || writing || question || scheduling || newFolder) {
+      if (typing || settings || help || writing || question || scheduling || newFolder || savingSearch) {
         waiting.current = null
         if (event.key === 'Escape' && event.target === searchBox.current) {
           setSearch('')
@@ -1214,6 +1248,14 @@ export function App(): ReactNode {
       )}
       {question && <Confirm question={question} />}
       {scheduling && <ScheduleDialog summary={scheduling.summary} done={scheduling.done} />}
+      {savingSearch && (
+        <SavedSearchDialog search={savingSearch.search} isNew={savingSearch.isNew}
+          remove={savingSearch.isNew ? undefined : () => { setSavingSearch(null); dropSaved(savingSearch.search.id) }}
+          done={(search) => {
+            setSavingSearch(null)
+            if (search) keepSaved(search, savingSearch.isNew)
+          }} />
+      )}
       {newFolder && (
         <NewFolderDialog accounts={accounts} account={newFolder} done={(made) => {
           if (made) say(`Made the ${made.kind} ${made.path}`)
@@ -1240,7 +1282,9 @@ export function App(): ReactNode {
         }} />
       <div className="main">
         <header className="band">
-          <h1 className="view-title">{active.kind === 'from' ? sender?.name || active.address : titleOf(active, many)}</h1>
+          <h1 className="view-title">
+            {active.kind === 'from' ? sender?.name || active.address : active.kind === 'saved' ? savedAt(profile?.sidebar ?? NO_CHOICE, placeOf(active))?.name ?? 'Search' : titleOf(active, many)}
+          </h1>
           <div className="search">
             <SearchIcon size={16} aria-hidden="true" />
             <input ref={searchBox} type="search" placeholder="Search all mail" aria-label="Search" value={search} spellCheck={false}
@@ -1262,6 +1306,12 @@ export function App(): ReactNode {
                   else keepSearch(search)
                 }
               }} />
+            {searching && (
+              <button className="search-clear" aria-label="Keep in sidebar" title="Keep in sidebar"
+                onClick={() => setSavingSearch({ search: { id: crypto.randomUUID().slice(0, 8), name: search.trim(), text: search.trim() }, isNew: true })}>
+                <BookmarkPlus size={14} aria-hidden="true" />
+              </button>
+            )}
             {searching && <button className="search-clear" aria-label="Clear" onClick={() => setSearch('')}><X size={14} aria-hidden="true" /></button>}
             {showRecent && (
               <div className="recent-searches" onMouseDown={(e) => e.preventDefault()}>
@@ -1485,6 +1535,7 @@ export function App(): ReactNode {
           items={[
             ...(sideMenu.target ? [{ label: 'Mark all as read', icon: MailOpen, run: () => void markAllRead(sideMenu.target as ListQuery) }] : []),
             ...(sideMenu.target?.kind === 'recent' ? [{ label: 'Clear Recently Seen', icon: Eraser, run: () => void clearRecent() }] : []),
+            ...(sideMenu.target?.kind === 'saved' ? savedMenu(sideMenu.target.id) : []),
             { label: 'Edit Menu', icon: SlidersHorizontal, run: () => setEditingMenu(true) }
           ]} />
       )}

@@ -391,6 +391,22 @@ describe('search', () => {
       expect(found(store, 'invoice -is:pinned')).toEqual([])
       store.close()
     })
+
+    it('a saved search lists what the same search finds, and counts its threads with something unread', () => {
+      const store = filled()
+      const saved = (text: string): string[] => store.list({ kind: 'saved', id: 'a1', text }, NOW).map((row) => row.subject).sort()
+      expect(saved('lunch OR trip')).toEqual(found(store, 'lunch OR trip'))
+      expect(saved('from:ada newer_than:1w')).toEqual(['Lịch thi cuối kỳ', 'Thi lịch sử', 'Trip photos'])
+      expect(store.searchUnread('lunch OR trip', NOW)).toBe(1) // Lunch plans is unread, Trip photos read
+      expect(store.searchUnread('from:mai', NOW)).toBe(1)
+      expect(store.searchUnread('from:ada', NOW)).toBe(0)
+      store.addMail(mail({ subject: 'Re: Lunch plans', thread: 'lunch', seen: false }))
+      store.addMail(mail({ subject: 'Re: Re: Lunch plans', thread: 'lunch', seen: false }))
+      expect(store.searchUnread('lunch', NOW)).toBe(2) // threads, not messages
+      expect(store.searchUnread('', NOW)).toBe(0)
+      expect(store.searchUnread('"', NOW)).toBe(0) // half-typed, nothing to look for
+      store.close()
+    })
   })
 })
 

@@ -1752,7 +1752,8 @@ export class MailService {
         held: this.store.summaryHeld(now),
         unread: this.store.summaryUnread(now),
         latest: this.store.latestSummary(now)
-      }
+      },
+      saved: Object.fromEntries((settings.sidebar.saved ?? []).map((search) => [search.id, this.store.searchUnread(search.text, now)]))
     }
   }
 
