@@ -48,6 +48,7 @@ const api: MailApi = {
   remind: (message, until) => call('remind', message, until),
   unremind: (targets) => call('unremind', targets),
   pin: (targets, on) => call('pin', targets, on),
+  mute: (targets, on) => call('mute', targets, on),
   block: (address) => call('block', address),
   unsubscribe: (message) => call('unsubscribe', message),
   subscriptions: () => call('subscriptions'),

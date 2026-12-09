@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { changesOf, conditionHolds, decide, fold, patternHolds, PATTERN_MS, ruleHolds, type RuleMail } from '@main/rules'
-import { cleanRule, ruleProblem, type MailRule, type RuleCondition } from '@shared/rules'
+import { cleanRule, ruleFrom, ruleProblem, type MailRule, type RuleCondition } from '@shared/rules'
 
 const MAIL: RuleMail = {
   from: { name: 'Shop News', address: 'news@shop.example' },
@@ -165,4 +165,33 @@ describe('a rule from the page', () => {
 
 describe('fold', () => {
   it('drops marks and case', () => expect(fold('Đặng Lịch THI')).toBe('dang lich thi'))
+})
+
+describe('a rule from a message', () => {
+  const message = { account: 'alex@example.com', from: { name: 'Shop News', address: 'news@shop.example' }, subject: 'Re: Fwd: RE[2]: Lịch thi: your receipt #4521' }
+
+  it("fills in who sent it, its list and its subject without Re: or Fwd:, for the message's account, archiving", () => {
+    const rule = ruleFrom(message, { id: 'deals.shop.example' })
+    expect(rule).toEqual({
+      name: 'Shop News', account: 'alex@example.com', on: true, match: 'all',
+      conditions: [
+        { field: 'from', op: 'is', value: 'news@shop.example' },
+        { field: 'list', op: 'is', value: 'deals.shop.example' },
+        { field: 'subject', op: 'contains', value: 'Lịch thi: your receipt #4521' }
+      ],
+      actions: [{ kind: 'archive' }]
+    })
+    expect(ruleProblem(rule)).toBeNull()
+    expect(cleanRule(rule)).toEqual(rule)
+    // It holds for the message it was made from, and the thread's first, before anyone replied.
+    expect(ruleHolds(rule, MAIL)).toBe(true)
+  })
+
+  it('leaves out what the message has not got', () => {
+    const plain = ruleFrom({ ...message, from: { name: '', address: 'mai@example.org' }, subject: 'RE:   ' }, null)
+    expect(plain.name).toBe('mai@example.org')
+    expect(plain.conditions).toEqual([{ field: 'from', op: 'is', value: 'mai@example.org' }])
+    const nothing = ruleFrom({ ...message, from: { name: '', address: '' }, subject: '' }, null)
+    expect(ruleProblem(nothing)).toBe('Add a condition.')
+  })
 })

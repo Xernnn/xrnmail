@@ -137,9 +137,18 @@ function Editor(props: { rule: RuleEdit; accounts: AccountView[]; done(saved: bo
   )
 }
 
-export function Rules(props: { accounts: AccountView[]; version: number; undoSeconds: number; ask: Ask }): ReactNode {
+export function Rules(props: {
+  accounts: AccountView[]; version: number; undoSeconds: number; ask: Ask
+  /** A rule to open in the editor at once: one made from a message. */
+  start?: RuleEdit | null
+  /** The rule to start with is open, and needn't be again. */
+  started?: () => void
+}): ReactNode {
   const [rules, setRules] = useState<MailRule[] | null>(null)
-  const [editing, setEditing] = useState<RuleEdit | null>(null)
+  const [editing, setEditing] = useState<RuleEdit | null>(props.start ?? null)
+  useEffect(() => {
+    if (props.start) props.started?.()
+  }, [])
   const [note, setNote] = useState<{ text: string; undo: number | null } | null>(null)
   const [error, setError] = useState('')
   const read = (): void => void window.mail.mailRules().then(setRules)

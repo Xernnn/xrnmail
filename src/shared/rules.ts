@@ -80,6 +80,31 @@ const FIELDS = RULE_FIELDS.map(([field]) => field)
 const OPERATORS = RULE_OPERATORS.map(([op]) => op)
 const KINDS = RULE_ACTIONS.map(([kind]) => kind)
 
+/** "Re: Fwd: [2] Trip" is "Trip": what replies and forwards put before a subject, in the languages
+ *  mail commonly comes in, so a rule made from a reply also holds for the thread's first message. */
+const REPLY_MARKS = /^\s*(?:(?:re|fwd?|aw|tr|wg|rv|antw)\s*(?:\[\d+\])?\s*[:：]\s*)+/i
+
+/** A rule made from a message, as Gmail's "Filter messages like these" makes one: who sent it, the
+ *  list it came through if any, and its subject without Re: or Fwd:, all to hold, and archiving it,
+ *  for the person to change before it's kept. Only for the message's own account. */
+export function ruleFrom(message: { account: string; from: { name: string; address: string }; subject: string }, list: { id: string } | null): RuleEdit {
+  const subject = message.subject.replace(REPLY_MARKS, '').trim().slice(0, MAX_VALUE)
+  const address = message.from.address.trim().slice(0, MAX_VALUE)
+  const conditions: RuleCondition[] = [
+    ...(address ? [{ field: 'from', op: 'is', value: address } as const] : []),
+    ...(list?.id ? [{ field: 'list', op: 'is', value: list.id.slice(0, MAX_VALUE) } as const] : []),
+    ...(subject ? [{ field: 'subject', op: 'contains', value: subject } as const] : [])
+  ]
+  return {
+    name: (message.from.name.trim() || address || subject || 'New rule').slice(0, MAX_NAME),
+    account: message.account,
+    on: true,
+    match: 'all',
+    conditions: conditions.length > 0 ? conditions : [{ field: 'from', op: 'contains', value: '' }],
+    actions: [{ kind: 'archive' }]
+  }
+}
+
 /** Why a pattern can't be used, or null. JavaScript's own syntax, read without regard to case. */
 export function patternProblem(pattern: string): string | null {
   if (pattern.length > MAX_PATTERN) return 'That pattern is too long.'

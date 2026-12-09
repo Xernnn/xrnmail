@@ -15,6 +15,7 @@ import {
   COMMANDS, FIXED, holder, KEY_SETS, keyName, keysOf, rebound, reset, spell, unbindable, type KeyChanges, type KeyCommand, type KeySet
 } from '@shared/keys'
 import { forgetFaces } from './pictures'
+import type { RuleEdit } from '@shared/rules'
 import { Rules } from './Rules'
 import { AddAccount } from './Setup'
 import { AccountFace, OutsideAll } from './Sidebar'
@@ -936,6 +937,9 @@ function Pages(props: {
   version: number
   openAccount(email: string): void
   focus: { email: string } | null
+  /** A rule made from a message, for Rules to open in its editor. */
+  rule: RuleEdit | null
+  ruleTaken(): void
 }): ReactNode {
   const { page, accounts, settings, change } = props
   const save: Save = (patch) => change(() => ({ profile: patch }))
@@ -958,7 +962,7 @@ function Pages(props: {
       {page === 'templates' && <Templates templates={settings.templates} save={(edit) => change((now) => ({ profile: { templates: edit(now.templates) } }))} />}
       {page === 'summary' && <Summary summary={settings.summary} save={(summary) => change(() => ({ summary }))} ask={props.ask} />}
       {page === 'blocked' && <Blocked blocked={settings.blocked} senders={senders} />}
-      {page === 'rules' && <Rules accounts={accounts} version={props.version} undoSeconds={settings.undoActionSeconds} ask={props.ask} />}
+      {page === 'rules' && <Rules accounts={accounts} version={props.version} undoSeconds={settings.undoActionSeconds} ask={props.ask} start={props.rule} started={props.ruleTaken} />}
       {page === 'batches' && <Batches key={settings.batch.vip.join()} batch={settings.batch} change={change} />}
       {page === 'sync' && <Share version={props.version} />}
       {page === 'hub' && <Hub settings={settings} />}
@@ -971,8 +975,12 @@ export function SettingsDialog(props: {
   accounts: AccountView[]; close(): void; version: number; tab: Tab; ask: Ask
   /** Leaves Settings for the sidebar, with its entries ready to be chosen and moved. */
   editMenu?: () => void
+  /** A rule made from a message, opened in Rules' editor. */
+  rule?: RuleEdit
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null)
+  /** Opened once: back on Rules later, it's the list. */
+  const [rule, setRule] = useState<RuleEdit | null>(props.rule ?? null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [tab, setTab] = useState<Tab>(props.tab)
   const [search, setSearch] = useState('')
@@ -1027,7 +1035,8 @@ export function SettingsDialog(props: {
         {failure && <p className="error settings-failure" role="alert">{failure}</p>}
         {settings && (
           <Pages page={page} accounts={props.accounts} settings={settings} ask={props.ask} change={change} editMenu={props.editMenu} version={props.version}
-            focus={focus} openAccount={(email) => { setSearch(''); setTab('accounts'); setFocus({ email }) }} />
+            focus={focus} openAccount={(email) => { setSearch(''); setTab('accounts'); setFocus({ email }) }}
+            rule={rule} ruleTaken={() => setRule(null)} />
         )}
       </div>
     </dialog>

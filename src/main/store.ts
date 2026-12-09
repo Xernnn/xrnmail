@@ -355,6 +355,14 @@ export const MIGRATIONS = [
     at INTEGER NOT NULL, until INTEGER NOT NULL, fired INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0);
   CREATE INDEX reminders_thread ON reminders(account, thread);
   CREATE INDEX messages_message_id ON messages(account, message_id);
+  `,
+  // Muted threads: mail stored in one while it's in the inbox is archived as it lands, unannounced.
+  // Gmail's Mute is a mark of its own, not IMAP's, so like a pin it's kept here by thread and shared
+  // with the phone. Archiving, deleting or moving the thread doesn't end it.
+  `
+  CREATE TABLE mutes(
+    account TEXT NOT NULL, thread TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY(account, thread));
   `
 ]
 
@@ -426,6 +434,8 @@ const CAME_BACK = 'CASE WHEN r.fired = 1 THEN r.until ELSE 0 END'
 
 /** Whether a message's thread is pinned, for a query over `messages`. */
 const PINNED = 'EXISTS (SELECT 1 FROM pins p WHERE p.account = messages.account AND p.thread = messages.thread) AS pinned'
+/** Whether a message's thread is muted, for a query over `messages`. */
+const MUTED = 'EXISTS (SELECT 1 FROM mutes u WHERE u.account = messages.account AND u.thread = messages.thread) AS muted'
 
 const WEEK_MS = 7 * 86_400_000
 
@@ -475,6 +485,7 @@ const LABELLED = `EXISTS (SELECT 1 FROM json_each(labels) WHERE lower(json_each.
 const SENT_LABEL = "EXISTS (SELECT 1 FROM json_each(labels) WHERE json_each.value = '\\Sent')"
 const SNOOZED = 'EXISTS (SELECT 1 FROM snoozes z WHERE z.account = messages.account AND z.thread = messages.thread AND z.until > ?)'
 const PINNED_THREAD = 'EXISTS (SELECT 1 FROM pins q WHERE q.account = messages.account AND q.thread = messages.thread)'
+const MUTED_THREAD = 'EXISTS (SELECT 1 FROM mutes w WHERE w.account = messages.account AND w.thread = messages.thread)'
 
 /** One term as SQL over `messages`, with what its `?` stand for. */
 function sqlOf(term: Term, now: number): { sql: string; params: SQLInputValue[] } {
@@ -494,6 +505,7 @@ function sqlOf(term: Term, now: number): { sql: string; params: SQLInputValue[] 
         case 'important': return { sql: "EXISTS (SELECT 1 FROM json_each(labels) WHERE json_each.value = '\\Important')", params: [] }
         case 'snoozed': return { sql: SNOOZED, params: [now] }
         case 'pinned': return { sql: PINNED_THREAD, params: [] }
+        case 'muted': return { sql: MUTED_THREAD, params: [] }
       }
       break
     case 'has':
@@ -774,6 +786,7 @@ export class Store {
     this.db.prepare('DELETE FROM snoozes WHERE account = ?').run(account)
     this.db.prepare('DELETE FROM reminders WHERE account = ?').run(account)
     this.db.prepare('DELETE FROM pins WHERE account = ?').run(account)
+    this.db.prepare('DELETE FROM mutes WHERE account = ?').run(account)
     this.db.prepare('DELETE FROM recent WHERE account = ?').run(account)
     return drafts
   }
@@ -806,7 +819,7 @@ export class Store {
     const rows = this.all(
       `SELECT m.account, m.thread, m.subject, m.from_name, m.from_address, m.snippet, m.facts, m.warnings, t.latest AS date,
               t.n, t.unread, t.attachment, t.starred, t.important, t.delivered, s.until AS snoozed, p.at AS pinned,
-              r.until AS remind, r.fired AS reminded, r.seen AS remind_seen
+              EXISTS (SELECT 1 FROM mutes u WHERE u.account = t.account AND u.thread = t.thread) AS muted, r.until AS remind, r.fired AS reminded, r.seen AS remind_seen
        FROM (SELECT account, thread, MAX(arrived) AS latest, COUNT(*) AS n,
                     SUM(seen = 0) AS unread, MAX(has_attachment) AS attachment, MAX(flagged) AS starred,
                     MAX(EXISTS (SELECT 1 FROM json_each(labels) WHERE json_each.value = '\\Important')) AS important,
@@ -842,6 +855,7 @@ export class Store {
       remind: r['remind'] == null ? null : { at: Number(r['remind']), fired: Number(r['reminded']) === 1 },
       facts: factsFrom(r['facts']),
       pinned: r['pinned'] != null,
+      muted: Number(r['muted']) > 0,
       summaryAt: r['delivered'] == null ? null : Number(r['delivered']),
       warned: parseList<SenderWarning>(r['warnings']).length > 0
     }))
@@ -992,7 +1006,7 @@ export class Store {
   /** One thread, as one list of messages. A copy in two folders is still one message. */
   thread(account: string, thread: string, now: number, bins = false): MessageView[] {
     const rows = this.all(
-      `SELECT *, ${PINNED}
+      `SELECT *, ${PINNED}, ${MUTED}
        FROM messages WHERE account = ? AND thread = ? AND release_at <= ? AND hidden = 0 AND ${bins ? 'bin > 0' : 'bin = 0'} ORDER BY arrived ASC`,
       account, thread, now
     )
@@ -1031,13 +1045,14 @@ export class Store {
       warnings: parseList<SenderWarning>(r['warnings']),
       authenticated: authenticated(detailsFrom(r['details']), String(r['from_address'])),
       replyTo: parseList<Address>(r['reply_to']),
-      pinned: Number(r['pinned']) > 0
+      pinned: Number(r['pinned']) > 0,
+      muted: Number(r['muted']) > 0
     }
   }
 
   /** One message, only if it may be seen now. */
   message(id: number, now: number): MessageDetail | null {
-    const r = this.one(`SELECT *, ${PINNED} FROM messages WHERE id = ? AND release_at <= ? AND hidden = 0`, id, now)
+    const r = this.one(`SELECT *, ${PINNED}, ${MUTED} FROM messages WHERE id = ? AND release_at <= ? AND hidden = 0`, id, now)
     if (!r) return null
     const unsubscribe = String(r['unsubscribe'])
     return {
@@ -1214,6 +1229,30 @@ export class Store {
 
   unpin(ref: ThreadRef): void {
     this.db.prepare('DELETE FROM pins WHERE account = ? AND thread = ?').run(ref.account, ref.thread)
+  }
+
+  /** Muting again keeps the first time. */
+  mute(ref: ThreadRef, at: number): void {
+    this.db.prepare('INSERT OR IGNORE INTO mutes(account, thread, at) VALUES(?,?,?)').run(ref.account, ref.thread, at)
+  }
+
+  unmute(ref: ThreadRef): void {
+    this.db.prepare('DELETE FROM mutes WHERE account = ? AND thread = ?').run(ref.account, ref.thread)
+  }
+
+  mutes(): (ThreadRef & { at: number })[] {
+    return this.all('SELECT account, thread, at FROM mutes ORDER BY account, thread')
+      .map((r) => ({ account: String(r['account']), thread: String(r['thread']), at: Number(r['at']) }))
+  }
+
+  muteOf(ref: ThreadRef): number | null {
+    const row = this.one('SELECT at FROM mutes WHERE account = ? AND thread = ?', ref.account, ref.thread)
+    return row ? Number(row['at']) : null
+  }
+
+  /** A mute as the other device has it, its time too. */
+  setMute(ref: ThreadRef, at: number): void {
+    this.db.prepare('INSERT OR REPLACE INTO mutes(account, thread, at) VALUES(?,?,?)').run(ref.account, ref.thread, at)
   }
 
   /** Every snooze, pin and reminder by thread, as they're shared with the phone. A reminder still

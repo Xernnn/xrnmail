@@ -5,7 +5,7 @@ export type KeySet = 'edison' | 'gmail' | 'apple' | 'outlook' | 'inbox'
 
 export type KeyCommand =
   | 'compose' | 'search' | 'next' | 'previous' | 'close' | 'reply' | 'replyAll' | 'forward' | 'archive' | 'trash' | 'removeFromView'
-  | 'flag' | 'pin' | 'labels' | 'read' | 'unread' | 'toggleRead' | 'spam' | 'snooze' | 'select' | 'selectAll' | 'undo' | 'sync' | 'help'
+  | 'flag' | 'pin' | 'mute' | 'labels' | 'read' | 'unread' | 'toggleRead' | 'spam' | 'snooze' | 'select' | 'selectAll' | 'undo' | 'sync' | 'help'
   | 'find'
   /** Gmail's jumps, each two keys pressed one after the other: g, then the place. */
   | 'goInbox' | 'goFlagged' | 'goSnoozed' | 'goSent' | 'goDrafts' | 'goAll' | 'goLabel'
@@ -18,7 +18,7 @@ export const COMMANDS: [KeyCommand, string][] = [
   ['goInbox', 'Go to Inbox'], ['goFlagged', 'Go to Flagged'], ['goSnoozed', 'Go to Snoozed'], ['goSent', 'Go to Sent'], ['goDrafts', 'Go to Drafts'],
   ['goAll', 'Go to All Mail'], ['goLabel', 'Go to label'],
   ['reply', 'Reply'], ['replyAll', 'Reply all'], ['forward', 'Forward'], ['archive', 'Archive'], ['removeFromView', 'Remove from view'],
-  ['trash', 'Delete'], ['spam', 'Report spam'], ['flag', 'Flag'], ['pin', 'Pin'], ['labels', 'Labels or Move to'],
+  ['trash', 'Delete'], ['spam', 'Report spam'], ['flag', 'Flag'], ['pin', 'Pin'], ['mute', 'Mute'], ['labels', 'Labels or Move to'],
   ['read', 'Mark read'], ['unread', 'Mark unread'], ['toggleRead', 'Mark read or unread'], ['snooze', 'Snooze'],
   ['select', 'Select'], ['selectAll', 'Select all'], ['undo', 'Undo'], ['sync', 'Check for mail'], ['help', 'These keys'],
   ['sendArchive', 'Send & Archive']
@@ -69,7 +69,7 @@ const BASE: Record<string, KeyCommand> = { ArrowDown: 'next', ArrowUp: 'previous
 const SHARED: Record<string, KeyCommand> = {
   ...BASE, '/': 'search', j: 'next', k: 'previous',
   c: 'compose', r: 'reply', a: 'replyAll', f: 'forward', e: 'archive', '#': 'trash', '!': 'spam',
-  s: 'flag', U: 'unread', b: 'snooze', l: 'labels', x: 'select', 'Ctrl+A': 'selectAll', z: 'undo',
+  s: 'flag', U: 'unread', b: 'snooze', l: 'labels', m: 'mute', x: 'select', 'Ctrl+A': 'selectAll', z: 'undo',
   // Gmail's "g then …" jumps, to the places xrnmail has: Starred is Flagged here.
   'g i': 'goInbox', 'g s': 'goFlagged', 'g b': 'goSnoozed', 'g t': 'goSent', 'g d': 'goDrafts', 'g a': 'goAll', 'g l': 'goLabel'
 }
