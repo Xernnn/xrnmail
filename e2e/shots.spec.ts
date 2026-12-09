@@ -1,5 +1,6 @@
 import { test } from '@playwright/test'
 import { rawMail } from '../tests/fake-gmail'
+import { pagePdf } from '../tests/files'
 import { hhmm, launch, later, signIn, syncAndSettle } from './app'
 import { png, svgLogo } from './pictures'
 import type { FakeGmail } from '../tests/fake-gmail'
@@ -426,6 +427,54 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByLabel('Search').fill('is:muted')
     await threads.getByText('Design review').first().waitFor()
     await page.screenshot({ path: `${folder}/${colorScheme}-is-muted.png` })
+    await run.stop()
+  })
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`a saved search ${colorScheme}`, async () => {
+    const run = await launch({ colorScheme, size: [1280, 840], pictures: FACES })
+    const { page, gmail } = run
+    fill(gmail)
+    gmail.add(rawMail({ subject: 'Lịch thi bổ sung', from: 'Phòng Đào Tạo <daotao@uni.example>', text: 'Phòng 204, 8:00.' }), { arrived: ago(2) })
+    await signIn(run)
+    await page.getByLabel('Search').fill('from:daotao newer_than:7d')
+    await page.locator('.threads').getByText('Lịch thi bổ sung').waitFor()
+    await page.getByRole('button', { name: 'Save search' }).click()
+    await page.getByRole('dialog', { name: 'Save Search' }).getByLabel('Name').fill('Uni this week')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await page.screenshot({ path: `${folder}/${colorScheme}-save-search.png` })
+    await page.getByRole('dialog', { name: 'Save Search' }).getByRole('button', { name: 'Save' }).click()
+    await page.locator('.view-title').getByText('Uni this week').waitFor()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await page.screenshot({ path: `${folder}/${colorScheme}-saved-search.png` })
+    await page.locator('.sidebar').getByRole('button', { name: /^Uni this week/ }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Edit Menu' }).click()
+    await page.locator('.sidebar').getByRole('button', { name: 'Done' }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-saved-search-edit-menu.png` })
+    await run.stop()
+  })
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`an attachment looked at in the app ${colorScheme}`, async () => {
+    const run = await launch({ colorScheme, size: [1280, 840], pictures: FACES })
+    const { page, gmail } = run
+    gmail.add(rawMail({
+      subject: 'Lịch thi cuối kỳ HK1', from: 'Phòng Đào Tạo <daotao@uni.example>', text: 'Các bạn xem lịch thi đính kèm.',
+      attachment: { name: 'lich-thi.pdf', type: 'application/pdf', body: pagePdf(['Exam timetable, semester 1', 'Networks: Monday 8:00, room 204', 'Databases: Wednesday 13:00, room 310', 'Algorithms: Friday 8:00, hall B']) }
+    }), { arrived: ago(1) })
+    await signIn(run)
+    await page.locator('.threads').getByText('Lịch thi cuối kỳ HK1').click()
+    await page.getByRole('button', { name: /^lich-thi\.pdf/ }).click()
+    const both = (): typeof page[] => run.app.windows().filter((w) => w.url().includes('solo=look') || w.url().startsWith('xrnlook:'))
+    while (both().length < 2) await new Promise((resolve) => setTimeout(resolve, 100))
+    const bar = both().find((w) => w.url().includes('solo=look')) as typeof page
+    const view = both().find((w) => w.url().startsWith('xrnlook:')) as typeof page
+    await bar.locator('.look-bar .file-name').waitFor()
+    await new Promise((resolve) => setTimeout(resolve, 1500)) // the PDF viewer draws the page
+    await bar.screenshot({ path: `${folder}/${colorScheme}-look-bar.png`, clip: { x: 0, y: 0, width: 860, height: 52 } })
+    await view.screenshot({ path: `${folder}/${colorScheme}-look-pdf.png` })
     await run.stop()
   })
 }
