@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import {
   BellRing, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Clock, DollarSign, EyeOff, FileText, Flag, Folder, GripHorizontal, History, ListChecks, Mail, Mails, Newspaper, OctagonAlert,
-  Paperclip, Pencil, Pin, Plane, RotateCw, Send, Settings as Gear, Tag, Ticket, Trash2, Truck, type LucideIcon
+  Paperclip, Pencil, Pin, Plane, RotateCw, Search, Send, Settings as Gear, Tag, Ticket, Trash2, Truck, type LucideIcon
 } from 'lucide-react'
-import { arranged, arrangedLabels, cleanSidebar, moved, movedLabel, shownLabel, siblingsOf, SIDEBAR_GROUPS, type SidebarChoice, type SidebarEntry } from '@shared/sidebar'
+import { arranged, arrangedLabels, cleanSidebar, isSaved, moved, movedLabel, savedAt, shownLabel, siblingsOf, SIDEBAR_GROUPS, type SidebarChoice, type SidebarEntry, type SidebarPlace } from '@shared/sidebar'
 import { allInboxesUnread, type AccountView, type AssistantSection, type Draft, type ListQuery, type Overview, type ThreadRef } from '@shared/types'
 import { ago, mailbox } from './format'
 import { useFace } from './pictures'
@@ -167,9 +167,11 @@ export function Sidebar(props: {
     }
   } : {}
 
-  /** An inbox stays lit on either side of Focused and Other, and Subscriptions on any of its sides and a sender's page. */
+  /** An inbox stays lit on either side of Focused and Other, Subscriptions on any of its sides and a
+   *  sender's page, and a saved search whatever it searches for now. */
   const isOn = (target: View): boolean => {
     if (target.kind === 'inbox' && view.kind === 'inbox') return view.account === target.account
+    if (target.kind === 'saved') return view.kind === 'saved' && view.id === target.id
     return target.kind === 'subscriptions' ? view.kind === 'subscriptions' || view.kind === 'from' : sameView(view, target)
   }
 
@@ -244,12 +246,20 @@ export function Sidebar(props: {
     )
   }
 
-  const labelOf = (entry: SidebarEntry): string => `${many && ENTRIES[entry].gathered ? 'All ' : ''}${ENTRIES[entry].label}`
+  /** A place in the two lists: one of the entries, or a saved search, as the sidebar shows it. */
+  const placeOf = (place: SidebarPlace, within: SidebarChoice): { label: string; icon: LucideIcon; target: View; count?: number } | null => {
+    if (isSaved(place)) {
+      const search = savedAt(within, place)
+      return search ? { label: search.name, icon: Search, target: { kind: 'saved', id: search.id, text: search.text }, count: overview?.saved?.[search.id] } : null
+    }
+    const entry: SidebarEntry = place
+    return { label: `${many && ENTRIES[entry].gathered ? 'All ' : ''}${ENTRIES[entry].label}`, icon: ENTRIES[entry].icon, target: ENTRIES[entry].target, count: countOf(entry) }
+  }
   const countOf = (entry: SidebarEntry): number | undefined =>
     entry === 'drafts' ? drafts.length : entry === 'today' ? overview?.today : entry === 'spam' ? overview?.spam : entry === 'summary' ? overview?.summary.unread : entry in (overview?.assistant ?? {}) ? overview?.assistant[entry as AssistantSection] : undefined
 
   if (props.editing) {
-    const toggleEntry = (entry: SidebarEntry): void =>
+    const toggleEntry = (entry: SidebarPlace): void =>
       setDraft({ ...draft, hidden: draft.hidden.includes(entry) ? draft.hidden.filter((e) => e !== entry) : [...draft.hidden, entry] })
     return (
       <nav className="sidebar editing" aria-label="Mailboxes">
@@ -314,8 +324,9 @@ export function Sidebar(props: {
                 {g > 0 && <hr />}
                 <ul className="nav-group nav-editing" aria-label={GROUP_NAMES[g]}>
                   {list.map((entry, at) => {
-                    const { icon: Icon } = ENTRIES[entry]
-                    const label = labelOf(entry)
+                    const place = placeOf(entry, draft)
+                    if (!place) return null
+                    const { icon: Icon, label } = place
                     return (
                       <li className="nav-edit" key={entry} draggable
                         onDragStart={(e) => { e.dataTransfer.setData(ENTRY, entry); e.dataTransfer.effectAllowed = 'move' }}
@@ -328,8 +339,8 @@ export function Sidebar(props: {
                         onDrop={(e) => {
                           e.preventDefault()
                           e.currentTarget.classList.remove('drop')
-                          const from = e.dataTransfer.getData(ENTRY) as SidebarEntry
-                          if (from in ENTRIES) setDraft(moved(draft, from, entry))
+                          const from = e.dataTransfer.getData(ENTRY) as SidebarPlace
+                          if (from in ENTRIES || savedAt(draft, from)) setDraft(moved(draft, from, entry))
                         }}>
                         <label className="grow">
                           <input type="checkbox" checked={!draft.hidden.includes(entry)} onChange={() => toggleEntry(entry)} aria-label={`Show ${label}`} />
@@ -382,9 +393,10 @@ export function Sidebar(props: {
             <Fragment key={g}>
               <hr />
               <div className="nav-group">
-                {shown.map((entry) => (
-                  <Fragment key={entry}>{item(labelOf(entry), ENTRIES[entry].target, { icon: ENTRIES[entry].icon, count: countOf(entry) })}</Fragment>
-                ))}
+                {shown.map((entry) => {
+                  const place = placeOf(entry, choice)
+                  return place && <Fragment key={entry}>{item(place.label, place.target, { icon: place.icon, count: place.count, extra: isSaved(entry) ? 'saved' : '' })}</Fragment>
+                })}
               </div>
             </Fragment>
           )

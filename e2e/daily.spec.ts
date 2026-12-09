@@ -144,7 +144,7 @@ test('Send & Archive: the thread leaves the inbox as the reply goes, and Undo br
   await box.getByRole('button', { name: 'Send & Archive' }).click()
   await expect(box).toHaveCount(0)
   await expect(threads.getByText('Lunch plans')).toHaveCount(0)
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   box = composer(page)
   await expect(box.getByLabel('Message')).toHaveText('Yes please')
   await expect(threads.getByText('Lunch plans')).toBeVisible()
@@ -223,7 +223,7 @@ test('undoing a send calls it back with everything intact', async () => {
   await box.getByLabel('Subject').fill('Oops')
   await box.getByLabel('Message').fill('Not yet')
   await box.getByRole('button', { name: 'Send', exact: true }).click()
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(composer(page).getByLabel('Subject')).toHaveValue('Oops')
   await expect(composer(page).getByLabel('Message')).toHaveText('Not yet')
   await new Promise((resolve) => setTimeout(resolve, 11_000))
@@ -1764,7 +1764,7 @@ test('snoozing takes a thread away until its time, and it can be found meanwhile
   await page.getByRole('button', { name: 'Snoozed', exact: true }).click()
   await expect(page.locator('.threads').getByText('Later please')).toBeVisible()
   await page.getByRole('button', { name: 'Inbox', exact: true }).click()
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(page.locator('.threads').getByText('Later please')).toBeVisible()
 })
 
@@ -1824,7 +1824,7 @@ test('Snoozed says when each thread comes back, and Unsnooze brings one back now
   await tools.getByRole('button', { name: 'Unsnooze' }).click()
   await expect(page.getByRole('status')).toHaveText(/^Unsnoozed/)
   await expect(list.getByText('Later please')).toHaveCount(0)
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(list.getByText('Later please')).toBeVisible()
 
   await list.getByText('Also later').click({ button: 'right' })
@@ -2250,6 +2250,71 @@ test('Edit Menu: the sidebar\'s entries are hidden, moved by button and by dragg
   await expect(side.getByRole('button', { name: 'Sent', exact: true })).toBeVisible()
   expect(await names(2)).toEqual(['Sent', 'Unread', 'Today', 'Pinned', 'Flagged', 'Summary', 'Snoozed', 'Reminders', 'Attachments', 'Drafts', 'Spam', 'Trash', 'Archive', 'Recently Seen'])
   expect(await names(3)).toEqual(['Subscriptions', 'Travel', 'Packages', 'Bills & Receipts'])
+})
+
+test('a search saved in the sidebar: its own place with its unread count, arranged in Edit Menu, changed and deleted', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Quiz 3 opens', from: 'Canvas <notifications@canvas.example>' }), { arrived: earlier(30), flags: ['\\Seen'] })
+  gmail.add(rawMail({ subject: 'Quiz 4 opens', from: 'Canvas <notifications@canvas.example>' }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Quiz 2 marks', from: 'Canvas <notifications@canvas.example>' }), { arrived: earlier(24 * 10) })
+  gmail.add(rawMail({ subject: 'Lunch?', from: 'Mai Tran <mai@example.com>' }), { arrived: earlier(4) })
+  await signIn(run)
+  const side = page.locator('.sidebar')
+  const names = async (): Promise<string[]> => (await side.locator('.nav-group').nth(2).locator('.nav-item .grow').allInnerTexts()).map((name) => name.trim())
+
+  await page.getByLabel('Search').fill('from:canvas newer_than:7d')
+  await expect(page.locator('.threads .thread')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Save search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Save Search' })
+  await expect(dialog.getByLabel('Search')).toHaveValue('from:canvas newer_than:7d')
+  await dialog.getByLabel('Name').fill('Canvas')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  // It's gone to at once: its name is the title, the search box is free, and only what's kept here is listed.
+  await expect(page.locator('.view-title')).toHaveText('Canvas')
+  await expect(page.getByLabel('Search')).toHaveValue('')
+  await expect(page.locator('.threads .thread')).toHaveText([/Quiz 4 opens/, /Quiz 3 opens/])
+  const canvas = side.getByRole('button', { name: /^Canvas/ })
+  await expect(canvas).toHaveClass(/\bon\b/)
+  await expect(canvas.locator('.nav-count')).toHaveText('1')
+  expect((await names()).at(-1)).toBe('Canvas') // after the folders
+  await page.locator('.threads').getByText('Quiz 4 opens').click()
+  await expect(canvas.locator('.nav-count')).toHaveCount(0) // read, so nothing unread left in it
+
+  // Edit Menu arranges it with the rest, and hides it.
+  await side.getByRole('button', { name: /^Inbox/ }).click()
+  await canvas.click({ button: 'right' })
+  await expect(page.getByRole('menuitem')).toHaveText(['Mark all as read', 'Edit Search…', 'Delete Search', 'Edit Menu'])
+  await page.getByRole('menuitem', { name: 'Edit Menu' }).click()
+  const folders = side.getByRole('list', { name: 'Folders' })
+  await expect(folders.getByRole('listitem').last()).toHaveText('Canvas')
+  await folders.getByRole('listitem').filter({ hasText: 'Canvas' }).dragTo(folders.getByRole('listitem').filter({ hasText: 'Today' }))
+  await side.getByRole('button', { name: 'Done' }).click()
+  expect((await names()).slice(0, 2)).toEqual(['Canvas', 'Today'])
+  await page.reload()
+  await expect(side.getByRole('button', { name: /^Canvas/ })).toBeVisible()
+  expect((await names()).slice(0, 2)).toEqual(['Canvas', 'Today'])
+
+  // Changed: what it searches for, and its name, where it is.
+  await side.getByRole('button', { name: /^Canvas/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Edit Search…' }).click()
+  const editing = page.getByRole('dialog', { name: 'Edit Search' })
+  await editing.getByLabel('Name').fill('All of Canvas')
+  await editing.getByLabel('Search').fill('from:canvas')
+  await editing.getByRole('button', { name: 'Save' }).click()
+  await side.getByRole('button', { name: /^All of Canvas/ }).click()
+  await expect(page.locator('.view-title')).toHaveText('All of Canvas')
+  await expect(page.locator('.threads .thread')).toHaveCount(3)
+  expect((await names()).slice(0, 2)).toEqual(['All of Canvas', 'Today'])
+
+  // Deleted, with Undo, and the inbox comes back in its place.
+  await side.getByRole('button', { name: /^All of Canvas/ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete Search' }).click()
+  await expect(page.locator('.view-title')).toHaveText('Inbox')
+  await expect(side.getByRole('button', { name: /^All of Canvas/ })).toHaveCount(0)
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await expect(side.getByRole('button', { name: /^All of Canvas/ })).toBeVisible()
+  expect((await names()).slice(0, 2)).toEqual(['All of Canvas', 'Today'])
 })
 
 test('Edit Menu: every entry\'s whole name fits beside its switch and arrows, in both themes', async () => {

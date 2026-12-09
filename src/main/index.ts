@@ -286,6 +286,7 @@ function listQuery(value: unknown): ListQuery {
   }
   if (q['kind'] === 'label') return { kind: 'label', account: text(q['account']), label: text(q['label']) }
   if (q['kind'] === 'search') return { kind: 'search', text: text(q['text'], 500) }
+  if (q['kind'] === 'saved') return { kind: 'saved', id: text(q['id'], 40), text: text(q['text'], 500) }
   if (q['kind'] === 'from') return { kind: 'from', account: text(q['account'], 320), address: text(q['address'], 320) }
   throw new Error('Bad request')
 }

@@ -391,6 +391,8 @@ export interface Overview {
   /** Unread, by what the Assistant made of it. */
   assistant: Record<AssistantSection, number>
   summary: SummaryOverview
+  /** Each saved search's threads with something unread, by its id. */
+  saved: Record<string, number>
 }
 
 export interface SummaryOverview {
@@ -411,6 +413,8 @@ export type ListQuery =
   | { kind: 'unread'; account?: string; keep?: ThreadRef }
   | { kind: 'label'; account: string; label: string }
   | { kind: 'search'; text: string }
+  /** A search kept in the sidebar (`SidebarChoice.saved`): what's kept here, never the servers. */
+  | { kind: 'saved'; id: string; text: string }
   | { kind: 'assistant'; section: AssistantSection }
   /** A sender's page: their threads on one account. */
   | { kind: 'from'; account: string; address: string }
