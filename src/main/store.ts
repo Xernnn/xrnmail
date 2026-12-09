@@ -896,7 +896,7 @@ export class Store {
         [query.account, query.label], now, limit
       )
     }
-    if (query.kind === 'search') {
+    if (query.kind === 'search' || query.kind === 'saved') {
       const { match, filters, params } = searchParts(query.text, now)
       if (!match && filters.length === 0) return []
       const where = [...filters, ...(match ? ['id IN (SELECT rowid FROM search WHERE search MATCH ?)'] : [])].join(' AND ')
@@ -966,6 +966,24 @@ export class Store {
         return this.threadRows(by('has_attachment = 1'), params, now, limit)
       case 'today':
         return this.threadRows(by('in_inbox = 1 AND arrived >= ?'), [new Date(now).setHours(0, 0, 0, 0), ...params], now, limit, { outer: `NOT (s.until IS NOT NULL AND ${away})`, outerParams: [now] })
+    }
+  }
+
+  /** Threads a search finds with something it finds unread, as a saved search's count in the
+   *  sidebar. A search with nothing in it to look for, or one FTS5 can't read, counts none. */
+  searchUnread(text: string, now: number): number {
+    const { match, filters, params } = searchParts(text, now)
+    if (!match && filters.length === 0) return 0
+    const where = [...filters, ...(match ? ['id IN (SELECT rowid FROM search WHERE search MATCH ?)'] : [])].join(' AND ')
+    try {
+      const row = this.one(
+        `SELECT COUNT(DISTINCT account || char(10) || thread) AS n FROM messages
+         WHERE release_at <= ? AND hidden = 0 AND bin = 0 AND seen = 0 AND ${INSIDE} AND ${where}`,
+        now, ...params, ...(match ? [match] : [])
+      )
+      return Number(row?.['n'] ?? 0)
+    } catch {
+      return 0
     }
   }
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { SavedSearch } from '@shared/sidebar'
 import type { AccountView } from '@shared/types'
 import { problem } from './format'
 
@@ -52,6 +53,41 @@ export function NewFolderDialog(props: { accounts: AccountView[]; account: strin
         <div className="confirm-end">
           <button type="button" className="quiet" onClick={() => props.done(null)}>Cancel</button>
           <button type="submit" className="primary" disabled={making || !name.trim()}>{making ? 'Making it…' : 'Create New'}</button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+/** A search kept in the sidebar, named, or one kept already changed. Saved, it's a place among the
+ *  folders, which Edit Menu arranges with the rest. */
+export function SavedSearchDialog(props: { search: SavedSearch; isNew: boolean; done(search: SavedSearch | null): void; remove?(): void }): ReactNode {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [name, setName] = useState(props.search.name)
+  const [text, setText] = useState(props.search.text)
+  useEffect(() => dialog.current?.showModal(), [])
+  const title = props.isNew ? 'Save Search' : 'Edit Search'
+  const save = (event: FormEvent): void => {
+    event.preventDefault()
+    props.done({ id: props.search.id, name: name.trim() || text.trim(), text: text.trim() })
+  }
+  return (
+    <dialog ref={dialog} className="confirm new-folder" aria-label={title} onCancel={(e) => { e.preventDefault(); props.done(null) }}>
+      <form onSubmit={save}>
+        <h2>{title}</h2>
+        <label>
+          <span className="muted">Name</span>
+          <input autoFocus value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          <span className="muted">Search</span>
+          <input required value={text} maxLength={500} spellCheck={false} onChange={(e) => setText(e.target.value)} />
+        </label>
+        <div className="confirm-end">
+          {props.remove && <button type="button" className="quiet danger" onClick={props.remove}>Delete</button>}
+          <span className="grow" />
+          <button type="button" className="quiet" onClick={() => props.done(null)}>Cancel</button>
+          <button type="submit" className="primary" disabled={!text.trim()}>Save</button>
         </div>
       </form>
     </dialog>

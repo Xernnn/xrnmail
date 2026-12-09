@@ -2456,6 +2456,25 @@ describe('the sidebar', () => {
     expect(service.settings().sidebar.labels).toEqual({ 'other@example.org': other })
   })
 
+  it('a saved search lists what it finds and counts its threads with something unread, held mail once it lands', async () => {
+    service.saveBatch({ ...service.settings().batch, times: [] })
+    await arrive('Quiz 3 opens', 9, 0, { from: 'Canvas <notifications@canvas.example>' })
+    await arrive('Lunch?', 9, 5, { from: 'Mai Tran <mai@example.com>' })
+    const canvas = { id: 'c1', name: 'Canvas', text: 'from:canvas' }
+    service.saveProfile({ sidebar: { ...service.settings().sidebar, saved: [canvas, { id: 'f1', name: 'Files', text: 'has:attachment' }] } })
+    expect(service.settings().sidebar.saved).toEqual([canvas, { id: 'f1', name: 'Files', text: 'has:attachment' }])
+    expect(service.settings().sidebar.order.slice(-7, -5)).toEqual(['search:c1', 'search:f1']) // at the end of the folders
+    expect(service.list({ kind: 'saved', ...canvas }).map((row) => row.subject)).toEqual(['Quiz 3 opens'])
+    expect(service.overview().saved).toEqual({ c1: 1, f1: 0 })
+    service.thread(ME, ref('Quiz 3 opens').thread)
+    expect(service.overview().saved).toEqual({ c1: 0, f1: 0 })
+    service.saveBatch({ ...service.settings().batch, live: false, times: ['13:00'] })
+    await arrive('Quiz 4 opens', 10, 30, { from: 'Canvas <notifications@canvas.example>', attachment: true })
+    expect(service.overview().saved).toEqual({ c1: 0, f1: 0 }) // held, so not yet
+    clock = at(13, 1)
+    expect(service.overview().saved).toEqual({ c1: 1, f1: 1 })
+  })
+
   it('keeps which entries the sidebar shows and their order, made whole whatever was saved', () => {
     expect(service.settings().sidebar.hidden).toEqual([])
     expect(service.settings().sidebar.order.slice(0, 4)).toEqual(['today', 'unread', 'starred', 'pinned'])

@@ -21,7 +21,7 @@ adds to it or leaves out, is under [Where it differs](#where-it-differs-from-edi
 *In batches: the next delivery and what's waiting sit over the list, and Deliver now lets it in early.
 More pictures are under [Pictures](#pictures).*
 
-Version 1.3.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
+Version 1.4.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
 [imapflow](https://imapflow.com) for IMAP, nodemailer for SMTP and SQLite (`node:sqlite`) for the mail
 kept on the laptop.
 
@@ -165,9 +165,11 @@ kept on the laptop.
   in pictures, CSS backgrounds and table cells, pictures a rule loads only under the pointer, and
   pictures that wait to be scrolled to. A picture sized to nothing by a style sheet's class still
   gets through, unless it's from a known tracking service, which is never fetched at all.
-- **Attachments:** fetched when you ask, saved or opened. A file opens only when its name and its own
-  bytes agree it's a document, picture, sound, film or archive, so a program dressed up as
-  `invoice.pdf` is saved, never opened.
+- **Attachments:** fetched when you ask, saved or opened. A PDF or a picture (PNG, JPEG, GIF, WebP,
+  BMP) opens in a window of the app's, in Chromium's own PDF viewer, with Save and Open in another
+  app beside it; that window reaches nothing on the network, and Esc closes it. Any other file opens
+  in the system's app only when its name and its own bytes agree it's a document, picture, sound,
+  film or archive, so a program dressed up as `invoice.pdf` is saved, never opened.
   A row in the list shows its thread's files as small cards, unless Appearance says not to.
 - **Windows of their own:** the last button over a thread opens it in its own window, and the
   composer's does the same for what you're writing. A thread's window follows it into Trash and back,
@@ -185,7 +187,9 @@ kept on the laptop.
   stays on this laptop until it's gone a week unopened. Offline, the search is what's kept here, and
   the list says "Older mail not searched" with the account, and Try again. The empty box offers the last eight searches (finished with Enter, or a result opened from them),
   picked with the arrow keys and Enter, and each can be removed, or all with Clear. They're kept on
-  this laptop.
+  this laptop. The bookmark in the box keeps a search in the sidebar under a name of its own
+  (`from:canvas newer_than:7d` as Canvas this week), with its unread count, arranged in Edit Menu with
+  the folders, and changed or deleted from its right-click menu. Saved searches stay on this laptop.
 - **.eml files:** `xrnmail some.eml`, or Open With from a file manager, shows the message read-only in
   a window of its own, cleaned and with its pictures blocked as mail is. Nobody received it here, so
   it's always unverified, whatever lines it carries saying it was checked. Its files can be saved,

@@ -9,11 +9,14 @@ describe('a window of its own', () => {
     expect(soloFrom(search(thread))).toEqual(thread)
     expect(soloFrom(search({ ...thread, bins: true }))).toEqual({ ...thread, bins: true })
     expect(soloFrom(search({ kind: 'draft', id: 12 }))).toEqual({ kind: 'draft', id: 12 })
+    const look: Solo = { kind: 'look', look: '0f8fad5b-d9cb-469f-a165-70867728950e' }
+    expect(soloFrom(search(look))).toEqual(look)
   })
 
   it('is the main window when the address says nothing whole', () => {
     for (const address of ['', '?', '?solo=thread', '?solo=thread&account=me@example.com', '?solo=thread&thread=1', '?solo=draft', '?solo=draft&draft=x',
-      '?solo=draft&draft=0', '?solo=draft&draft=-3', '?solo=draft&draft=1.5', '?solo=settings', '?account=me@example.com&thread=1']) {
+      '?solo=draft&draft=0', '?solo=draft&draft=-3', '?solo=draft&draft=1.5', '?solo=settings', '?account=me@example.com&thread=1',
+      '?solo=look', '?solo=look&look=x', '?solo=look&look=../0f8fad5b-d9cb-469f-a165-70867728950e']) {
       expect(soloFrom(address), address).toBeNull()
     }
   })

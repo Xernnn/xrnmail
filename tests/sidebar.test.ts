@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arranged, arrangedLabels, cleanLabels, cleanSidebar, movedLabel, moved, shownLabel, siblingsOf, SIDEBAR_ASSISTANT, SIDEBAR_FOLDERS } from '@shared/sidebar'
+import { arranged, arrangedLabels, cleanLabels, cleanSaved, cleanSidebar, MOST_SAVED, movedLabel, moved, savedAt, shownLabel, siblingsOf, SIDEBAR_ASSISTANT, SIDEBAR_FOLDERS, withoutSaved, withSaved } from '@shared/sidebar'
 
 describe('the sidebar\'s own order', () => {
   it('starts as Edison has it, with everything shown', () => {
@@ -41,6 +41,55 @@ describe('the sidebar\'s own order', () => {
     expect(arranged(SIDEBAR_ASSISTANT, moved(start, 'events', 'subscriptions'))).toEqual(['events', 'subscriptions', 'travel', 'packages', 'money'])
     expect(moved(start, 'events', 'today')).toEqual(start) // not into the other list
     expect(moved(start, 'today', 'today')).toEqual(start)
+  })
+})
+
+describe('saved searches in the sidebar', () => {
+  const canvas = { id: 'k1', name: 'Canvas this week', text: 'from:canvas newer_than:7d' }
+  const uni = { id: 'k2', name: 'Uni files', text: 'has:attachment from:@uni.example' }
+
+  it('go at the end of the folders, shown, in the order they were saved', () => {
+    const choice = withSaved(withSaved(cleanSidebar(null), canvas), uni)
+    expect(choice.saved).toEqual([canvas, uni])
+    expect(arranged(SIDEBAR_FOLDERS, choice).slice(-3)).toEqual(['recent', 'search:k1', 'search:k2'])
+    expect(arranged(SIDEBAR_ASSISTANT, choice)).toEqual(['subscriptions', 'travel', 'packages', 'money', 'events'])
+    expect(choice.hidden).toEqual([])
+    expect(savedAt(choice, 'search:k2')).toEqual(uni)
+    expect(savedAt(choice, 'today')).toBeUndefined()
+    expect(cleanSidebar(choice)).toEqual(choice) // made whole once is whole
+  })
+
+  it('move among the folders as any folder does, and can be hidden', () => {
+    const choice = withSaved(withSaved(cleanSidebar(null), canvas), uni)
+    const up = moved(choice, 'search:k2', 'today')
+    expect(arranged(SIDEBAR_FOLDERS, up).slice(0, 2)).toEqual(['search:k2', 'today'])
+    expect(arranged(SIDEBAR_FOLDERS, moved(up, 'unread', 'search:k1')).slice(-2)).toEqual(['search:k1', 'unread']) // down: past it
+    expect(moved(choice, 'search:k1', 'events')).toEqual(choice) // not into the Assistant's list
+    expect(moved(choice, 'search:gone', 'today')).toEqual(choice)
+    expect(cleanSidebar({ ...choice, hidden: ['search:k1'] }).hidden).toEqual(['search:k1'])
+  })
+
+  it('changed in place, and let go of from the order and the hidden ones', () => {
+    const choice = cleanSidebar({ ...moved(withSaved(withSaved(cleanSidebar(null), canvas), uni), 'search:k2', 'today'), hidden: ['search:k2', 'spam'] })
+    const renamed = withSaved(choice, { ...uni, name: 'Files from uni' })
+    expect(renamed.saved?.map((s) => s.name)).toEqual(['Canvas this week', 'Files from uni'])
+    expect(renamed.order).toEqual(choice.order) // where it was
+    const gone = withoutSaved(renamed, 'k2')
+    expect(gone.saved).toEqual([canvas])
+    expect(gone.order).not.toContain('search:k2')
+    expect(gone.hidden).toEqual(['spam'])
+  })
+
+  it('keep only what makes one: an id of their own, words to search for, and a name', () => {
+    expect(cleanSaved([
+      canvas, { ...canvas, name: 'Twice' }, { id: 'k3', text: '  is:unread   from:mai ' }, { id: 'k4', name: 'Nothing', text: '   ' },
+      { id: '../x', name: 'Bad id', text: 'x' }, { id: 'k5', name: 7, text: 'label:work' }, null, 'k6'
+    ])).toEqual([canvas, { id: 'k3', name: 'is:unread from:mai', text: 'is:unread from:mai' }, { id: 'k5', name: 'label:work', text: 'label:work' }])
+    expect(cleanSaved(Array.from({ length: 80 }, (_, i) => ({ id: `s${i}`, name: 'n', text: 't' })))).toHaveLength(MOST_SAVED)
+    expect(cleanSaved('x')).toEqual([])
+    // A place in the order with no search kept for it is let go of, as an unknown entry is.
+    expect(cleanSidebar({ order: ['search:k9', 'sent'], hidden: ['search:k9'] }).order).not.toContain('search:k9')
+    expect(cleanSidebar({ order: ['search:k9'], hidden: ['search:k9'] }).hidden).toEqual([])
   })
 })
 
