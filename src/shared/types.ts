@@ -11,6 +11,13 @@ export interface Address {
   address: string
 }
 
+/** A file being looked at in a window of the app's. */
+export interface LookInfo {
+  name: string
+  type: string
+  size: number
+}
+
 export interface AttachmentInfo {
   name: string
   type: string
@@ -640,7 +647,15 @@ export interface MailApi {
   rsvp(message: number, answer: Rsvp): Promise<{ id: number; when: number }>
   contacts(text: string): Promise<Address[]>
   saveAttachment(message: number, index: number): Promise<boolean>
+  /** A PDF or a picture opens in a window of the app's; anything else in the app the system has for
+   *  it, if it's safe to. */
   openAttachment(message: number, index: number): Promise<void>
+  /** The file a look window shows, by its token. */
+  look(token: string): Promise<LookInfo>
+  /** The file a look window shows, saved where the person picks. False when they picked nowhere. */
+  saveLook(token: string): Promise<boolean>
+  /** The same file in the app the system has for it, if it's safe to. */
+  openLookOutside(token: string): Promise<void>
   drafts(): Promise<Draft[]>
   /** One draft as it's kept now, or null once it's gone. */
   draft(id: number): Promise<Draft | null>
