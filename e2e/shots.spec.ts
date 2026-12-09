@@ -395,3 +395,37 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await run.stop()
   })
 }
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`muting a thread and a rule from a message ${colorScheme}`, async () => {
+    const run = await launch({ colorScheme, size: [1280, 840], pictures: FACES })
+    const { page, gmail } = run
+    fill(gmail)
+    gmail.add(rawMail({ subject: 'Weekly deals', from: 'Green Market <news@greenmarket.example>', html: PROMO, headers: ['List-Id: Green Market deals <deals.greenmarket.example>'] }), { arrived: ago(4) })
+    await signIn(run)
+    const threads = page.locator('.threads')
+    await threads.getByText('Design review').first().click()
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('button', { name: 'Mute thread' }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-thread-more-mute.png` })
+    await page.getByRole('button', { name: 'Mute thread' }).click()
+    await page.getByText('Muted', { exact: true }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-muted-toast.png` })
+    await threads.getByText('Weekly deals').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Mute', exact: true }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-row-menu-mute.png` })
+    await page.keyboard.press('Escape')
+    await threads.getByText('Weekly deals').click()
+    await page.getByRole('button', { name: 'Message actions' }).click()
+    await page.getByRole('button', { name: 'Rule from this…' }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-message-menu-rule.png` })
+    await page.getByRole('button', { name: 'Rule from this…' }).click()
+    await page.getByRole('group', { name: 'New rule' }).waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-rule-from-message.png` })
+    await page.getByRole('button', { name: 'Done' }).click()
+    await page.getByLabel('Search').fill('is:muted')
+    await threads.getByText('Design review').first().waitFor()
+    await page.screenshot({ path: `${folder}/${colorScheme}-is-muted.png` })
+    await run.stop()
+  })
+}
