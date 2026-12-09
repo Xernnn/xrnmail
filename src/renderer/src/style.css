@@ -563,6 +563,11 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .file-pdf { color: #d93025; } .file-sheet { color: #188038; } .file-doc { color: #1a64e0; } .file-image { color: #8150c9; } .file-slides { color: #c8651f; }
 .file-words { display: grid; min-width: 0; font-size: 12px; line-height: 1.35; }
 .file-name { max-width: 200px; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The bar over an attachment looked at in a window of its own; the file is drawn under it, by the main process. */
+.look-bar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.look-words { display: grid; min-width: 0; font-size: 12px; line-height: 1.35; }
+.look-words .file-name { max-width: none; }
+.look-said { font-size: 12.5px; white-space: nowrap; }
 .mark.warn { color: var(--caution); margin-right: 6px; vertical-align: -2px; }
 .caution { display: flex; gap: 9px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--caution-soft); color: var(--caution); font-size: 13px; }
 .caution svg { flex: none; margin-top: 2px; }
