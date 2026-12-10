@@ -751,6 +751,22 @@ keyring can't decrypt, asks for the account to be added again.
 Mail itself sits in `mail.sqlite` in the app's profile, readable only by this user, and isn't
 encrypted. Full-disk encryption covers that.
 
+## Links from outside
+
+`xrnmail:` links, which the desktop entry takes as it takes `mailto:`, let another app's search open
+something here (`app-links.ts`):
+
+| Link | Shows |
+|---|---|
+| `xrnmail://thread/<account>/<thread>` | that thread, as a click on its notice does |
+| `xrnmail://search?q=<words>` | the search box, with the words in it |
+
+Each part is percent-encoded. Any web page can open one, so there's no link that writes, sends, moves
+or deletes, and none is answered. A thread opened is marked read as Settings say, the same as from the
+list. A link that isn't one of these, one over-long, and a thread or an account that isn't here (or
+whose batch hasn't landed, or that's in Trash or Spam) bring the window up and change nothing in it.
+The words of a search join the recent ones only once the search is used.
+
 ## Storage
 
 `MIGRATIONS` in `store.ts` lists every change to the file in order, and `PRAGMA user_version` records how
@@ -760,6 +776,27 @@ is a new entry. The `search` table is kept in step by hand, with no triggers.
 A list is read with the same few queries however long it is (`threadRows`): one for its threads in
 order, and one for who's in all of them and what they have attached (`whoAndWhat`), never one per
 row. It's read again on every change, 200 rows at first and 200 more as it's scrolled.
+
+### Read by xrn-search
+
+`xrn-search`, the laptop helper of xrnhub's search, reads this file too: on this laptop, read-only, and
+also while xrnmail is closed. It knows `user_version` **11, 12, 13, 14** and, at any other, finds no mail. It
+reads these columns and no more:
+
+| Table | Columns |
+|---|---|
+| `messages` | `id`, `account`, `thread`, `subject`, `from_name`, `from_address`, `arrived`, `release_at`, `hidden`, `bin` |
+| `search` | `rowid`, `subject`, `sender`, `body` |
+| `outside` | `id` |
+
+It goes by what they mean here: `arrived` and `release_at` are epoch milliseconds; a message with
+`release_at` still to come, `hidden` or `bin` other than 0, or its `id` in `outside` is in no search;
+`search.rowid` is `messages.id`; `search` is folded by `unicode61 remove_diacritics 2` with đ already
+made a d; and `account` and `thread` together name what an `xrnmail://thread` link opens.
+
+`tests/search-reader.test.ts` fails when a migration is added. If those columns and their meaning are as
+they were, add its number here and to `KNOWN` in xrnhub's `launcher/xrn-search`; if not, change the
+query there as well. Until then the search finds no mail.
 
 ## xrnhub
 

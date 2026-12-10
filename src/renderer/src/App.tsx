@@ -217,6 +217,24 @@ export function App(): ReactNode {
     setRelisted((n) => n + 1)
     setOpen(ref)
   }), [])
+  // An xrnmail: link leads to its thread, as a notice does, or fills in the search box, for a search
+  // that's kept among the recent ones only once it's used. One opened as the app started is waiting.
+  useEffect(() => {
+    if (SOLO) return undefined
+    const follow = (): void => void window.mail.takeLink().then((link) => {
+      if (!link) return
+      setView({ kind: 'inbox' })
+      setSearch(link.kind === 'search' ? link.text : '')
+      setSearchPick(-1)
+      setPicked(new Set())
+      setLimit(PAGE)
+      setRows(null)
+      setRelisted((n) => n + 1)
+      setOpen(link.kind === 'thread' ? link.ref : null)
+    }).catch(() => undefined)
+    follow()
+    return window.mail.onLink(follow)
+  }, [])
 
   useEffect(() => {
     void window.mail.accounts().then(setAccounts)

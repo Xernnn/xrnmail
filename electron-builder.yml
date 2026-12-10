@@ -31,5 +31,6 @@ linux:
   description: A mail client that brings mail a few times a day
   mimeTypes:
     - x-scheme-handler/mailto
+    - x-scheme-handler/xrnmail
     - message/rfc822
   icon: resources/icon.png
