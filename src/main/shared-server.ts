@@ -44,9 +44,15 @@ export interface SharedServer {
   newerThan(version: number, tag: string, waitSeconds?: number): Promise<SharedCopy | null>
   /** Sends [body] as the copy to follow the one at [version] named [tag]. */
   put(body: string, version: number, tag: string): Promise<SharedPut>
+  /** Says [device] is in use just now (`PUT /presence`). */
+  sayInUse(device: SharingDevice): Promise<void>
+  /** How many milliseconds ago [device] last said so, by the server's clock; null when it hasn't lately. */
+  lastInUse(device: SharingDevice): Promise<number | null>
   /** Ends a long-poll waiting now. A write under way goes on. */
   abort(): void
 }
+
+export type SharingDevice = 'laptop' | 'phone'
 
 export const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
@@ -56,6 +62,10 @@ export const isDeviceLogin = (secret: string): boolean => secret.startsWith('xrn
 /** How long a long-poll waits on the server: under its 30 s, and under what Funnel holds a quiet line. */
 export const MAX_WAIT_S = 30
 const CONNECT_AND_ANSWER_MS = 30_000
+/** Which device is in use is only worth knowing at once: a notice is waiting on it. */
+const PRESENCE_MS = 2_000
+/** Saying so is in no such hurry, but a minute later it's said again. */
+const SAY_MS = 10_000
 
 /** The address as typed, without the spaces and the last slash. */
 export const cleanAddress = (text: string): string => text.trim().replace(/\/+$/, '')
@@ -175,6 +185,20 @@ export class HttpSharedServer implements SharedServer {
       return { kind: 'stale', version: HttpSharedServer.version(response), tag: response.headers.get('X-Tag') ?? '', hash: response.headers.get('X-Content-SHA256') ?? '' }
     }
     return HttpSharedServer.failed(response)
+  }
+
+  async sayInUse(device: SharingDevice): Promise<void> {
+    const response = await this.call('PUT', '/presence', { 'Content-Type': 'application/json; charset=utf-8' }, SAY_MS, JSON.stringify({ device }))
+    if (response.status !== 200) await HttpSharedServer.failed(response)
+    await response.body?.cancel().catch(() => undefined)
+  }
+
+  async lastInUse(device: SharingDevice): Promise<number | null> {
+    const response = await this.call('GET', '/presence', {}, PRESENCE_MS)
+    if (response.status !== 200) return HttpSharedServer.failed(response)
+    const seen: unknown = await response.json().catch(() => null)
+    const ago = isObject(seen as JsonObject) ? (seen as JsonObject)[device] : undefined
+    return typeof ago === 'number' && ago >= 0 ? ago : null
   }
 
   abort(): void {
