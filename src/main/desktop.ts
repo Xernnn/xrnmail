@@ -161,14 +161,16 @@ const MARKUP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' 
  *  and a subject is a stranger's words. The title is always plain text. */
 const asText = (text: string): string => (process.platform === 'linux' ? text.replace(/[&<>]/g, (c) => MARKUP[c] ?? c) : text)
 
-/** One notification, naming who and what when it's a single message. Clicking opens the app. */
-export function notify(count: number, preview: { from: string; subject: string } | undefined, open: () => void): void {
+/** One notification, naming who and what when it's a single message. Clicking opens the app. A [quiet]
+ *  one makes no sound. */
+export function notify(count: number, preview: { from: string; subject: string } | undefined, open: () => void, quiet = false): void {
   if (!Notification.isSupported()) return
   const words = count === 1 ? '1 new message' : `${count} new messages`
   const note = new Notification({
     title: preview?.from || 'xrnmail',
     body: asText(preview ? preview.subject || 'No subject' : words),
-    icon: iconPath()
+    icon: iconPath(),
+    ...(quiet ? { silent: true, urgency: 'low' as const } : {})
   })
   note.on('click', open)
   note.show()

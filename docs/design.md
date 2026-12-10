@@ -798,7 +798,7 @@ merged it (the base). Its outline, schema 1:
   `swipeRight`, `swipeRightLong`, `clock24`, `faces` and `hiddenFromAllInboxes` (the accounts, by
   address, kept out of All Inboxes, merged as a set). Everything else is the device's own:
   the theme, the layout and list, the sidebar, keys, quick actions, notices (an identity's
-  `notify`, switched on the account's own part of Settings, and `sound`), the backfill window, the xrnhub link, starting at login, and the old
+  `notify`, switched on the account's own part of Settings, `sound` and `quietElsewhere`), the backfill window, the xrnhub link, starting at login, and the old
   `focused` lists. A field a device doesn't know is kept as it came, so an older one never
   drops what a newer one wrote.
 - **`threads`** is keyed by account address and thread, a newline between: Gmail's own thread id
@@ -852,6 +852,34 @@ isn't for xrnmail (403) or an address that's wrong isn't tried again until the l
 again: each wrong login counts towards the server's lockout. The laptop shares reminders too
 (`until`, `at`: the date of the message they were set on, `fired`), and keeps the day's Deliver now
 releases, letting in what was waiting at each of the phone's.
+
+### Which device is in use
+
+So new mail needn't sound on both, each device says when it's in use: `PUT /presence` with
+`{"device": "laptop"}` or `"phone"`, once a minute while it is. `GET /presence` answers how long ago
+each last did, `{"laptop": 12000, "phone": 95000}`, in milliseconds by the server's own clock, so the
+two devices' clocks never have to agree; one that hasn't for ten minutes isn't in it. It's the
+server's memory only, gone when it restarts: never on disk, never in the document, and no wait on
+`/state` ends for it. The login is `/state`'s.
+
+New mail that lands while this laptop isn't in use, and the phone said it was within the last 90
+seconds, is shown all the same but makes no sound (`presence.ts`): no chime, low urgency, and the
+notification server asked for none of its own. With both in use it sounds on both, or neither would
+say anything. Whatever can't be told is an ordinary notice: no answer within two seconds, an error, a
+404 from a server from before this (left alone for ten minutes then), no sharing. The tick and the
+sync that found the mail don't wait for the answer, only the notice does. A Summary, and a thread
+back from its snooze or reminder, were asked for at their time and never go quiet. The switch,
+"Quiet while on the other device" in Notifications, is each device's own (`quietElsewhere`), and off
+means nothing is said or asked. A 401 or a 403 stops this with the rest of sharing.
+
+The laptop is in use while it isn't locked and was touched within the last minute (`in-use.ts`).
+Electron's `powerMonitor` can't say so on every Linux desktop: on Wayland it knows GNOME's and an older
+KDE's way only, and on Hyprland or Sway it answers 0 seconds idle for ever, which would have kept the
+phone silent all day. So on Wayland the compositor is asked itself, by a client that binds the seat and
+`ext-idle-notify-v1`, makes no window and listens (and `hyprland-lock-notify-v1` for the lock, where
+there is one; elsewhere a locked laptop counts as left a minute after the last touch). Where there's no
+such protocol it's `powerMonitor`, believed on Linux only once it has said something other than 0.
+A laptop that can't tell says nothing to the server and never goes quiet.
 
 ## Reading what's quoted
 

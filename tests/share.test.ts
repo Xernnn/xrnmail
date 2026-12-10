@@ -349,4 +349,29 @@ describe('sharing with the phone', () => {
       expect(((await fresh.current()).doc['settings'] as JsonObject)['clock24']).toBe(false)
     })
   })
+
+  it('says when the laptop is in use, hears when the phone is, and neither is in the shared document', async () => {
+    const before = await onServer()
+    expect(await service.phoneInUse()).toBeNull()
+    await service.sayInUse()
+    expect(await phone.lastInUse('laptop')).toBeLessThan(5_000)
+    expect(await service.phoneInUse()).toBeNull()
+    await phone.sayInUse('phone')
+    expect(await service.phoneInUse()).toBeLessThan(5_000)
+    expect(await onServer()).toEqual(before)
+  })
+
+  it('keeps its own switch for going quiet, which the phone never sees', async () => {
+    expect(service.settings().quietElsewhere).toBe(true)
+    service.saveProfile({ quietElsewhere: false })
+    await service.syncAll()
+    expect(service.settings().quietElsewhere).toBe(false)
+    expect(await settingsOn()).not.toHaveProperty('quietElsewhere')
+  })
+})
+
+it('says nothing to a server it was never signed in to', async () => {
+  await service.sayInUse()
+  expect(await service.phoneInUse()).toBeNull()
+  expect(asked).toEqual([])
 })

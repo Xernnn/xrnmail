@@ -1,4 +1,4 @@
-import { addressAllowed, cleanAddress, isDeviceLogin, sha256, SharedFailure, type SharedServer } from './shared-server'
+import { addressAllowed, cleanAddress, isDeviceLogin, sha256, SharedFailure, type SharedServer, type SharingDevice } from './shared-server'
 import { isObject, merge, same, type JsonObject } from './shared-state'
 import type { ShareView } from '@shared/types'
 import type { Secrets } from './secrets'
@@ -201,6 +201,9 @@ export function problemOf(e: unknown): string {
   return `Error ${e.status}`
 }
 
+/** How long the home server isn't asked about the devices in use after a 404: it's from before it knew. */
+const NO_PRESENCE_MS = 10 * 60_000
+
 /** 5 s, 10 s, 20 s, … at most 5 min between tries while the server can't be reached. */
 export const backoff = (failures: number): number => Math.min(5_000 * 2 ** Math.min(failures, 6), 300_000)
 
@@ -245,6 +248,9 @@ export class Sharing {
    *  is entered again. */
   private stopped = false
   private busy = false
+  /** Until when the server isn't asked which device is in use: it doesn't know yet (404), or is
+   *  turning this address away (429). */
+  private presenceAfter = 0
 
   constructor(private readonly deps: SharingDeps) {
     this.meta = new StoredMeta(deps.store, deps.now)
@@ -332,6 +338,7 @@ export class Sharing {
     this.problem = null
     this.stopped = false
     this.busy = false
+    this.presenceAfter = 0
     this.restartPoll()
     this.deps.changed()
   }
@@ -380,6 +387,35 @@ export class Sharing {
     const engine = this.engine
     if (!engine || this.stopped || this.poll) return
     await this.attempt(() => engine.sync())
+  }
+
+  /** Says this laptop is in use. Nothing is said while sharing is off or waits for a login. */
+  async sayInUse(): Promise<void> {
+    await this.presence((server) => server.sayInUse('laptop'))
+  }
+
+  /** How many milliseconds ago [device] last said it was in use; null when it hasn't lately, or it
+   *  can't be told. */
+  lastInUse(device: SharingDevice): Promise<number | null> {
+    return this.presence((server) => server.lastInUse(device))
+  }
+
+  /** A refused login stops all of sharing, as it would from a sync. Anything else that goes wrong
+   *  here isn't sharing's problem, and shows nowhere: an older server syncs as it always did. */
+  private async presence<T>(ask: (server: SharedServer) => Promise<T>): Promise<T | null> {
+    const server = this.server
+    const now = this.deps.now ?? Date.now
+    if (!server || this.stopped || now() < this.presenceAfter) return null
+    try {
+      return await ask(server)
+    } catch (e) {
+      // Signed in anew meanwhile: the old login's failure says nothing of the new one.
+      if (server !== this.server || !(e instanceof SharedFailure)) return null
+      if (e.status === 401 || e.status === 403) this.failedWith(e)
+      else if (e.status === 404) this.presenceAfter = now() + NO_PRESENCE_MS
+      else if (e.status === 429) this.presenceAfter = now() + (e.retryAfter ?? 60) * 1000
+      return null
+    }
   }
 
   /** After waking or a network change: the long-poll's connection may be dead, so it starts over. */

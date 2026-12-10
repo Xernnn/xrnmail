@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sha256, type SharedCopy, type SharedPut, type SharedServer } from '@main/shared-server'
+import { sha256, SharedFailure, type SharedCopy, type SharedPut, type SharedServer } from '@main/shared-server'
 import type { JsonObject } from '@main/shared-state'
 import { MemorySecrets } from '@main/secrets'
 import { Sharing, SharedSync, type SharedMeta, type SharedMetaStore, type SharedPlace } from '@main/shared-sync'
@@ -37,6 +37,12 @@ class MemoryServer implements SharedServer {
       throw new Error('the answer was lost')
     }
     return { kind: 'accepted', version: this.version, tag: this.tag }
+  }
+
+  async sayInUse(): Promise<void> {}
+
+  async lastInUse(): Promise<number | null> {
+    return null
   }
 
   abort(): void {}
@@ -103,6 +109,8 @@ describe('losing the race to the other device', () => {
         asks++
         return { kind: 'stale', version, tag: `t${version}`, hash: '' }
       },
+      sayInUse: async () => undefined,
+      lastInUse: async () => null,
       abort: () => undefined
     }
     const kept = new Map<string, string>([
@@ -121,5 +129,77 @@ describe('losing the race to the other device', () => {
     const first = asks
     await sharing.check()
     expect(asks).toBeGreaterThan(first)
+  })
+})
+
+describe('asking which device is in use', () => {
+  const signedIn = (over: Partial<SharedServer>) => {
+    const server = Object.assign(new MemoryServer(), over)
+    const kept = new Map<string, string>([['share:login', JSON.stringify({ url: 'https://example.invalid/xrnmail', user: 'alex' })]])
+    const store = { meta: (k: string) => kept.get(k) ?? null, setMeta: (k: string, v: string) => void kept.set(k, v), deleteMeta: (k: string) => void kept.delete(k) }
+    const secrets = new MemorySecrets()
+    secrets.set('share', 'pw')
+    const clock = { now: 1_000_000 }
+    const sharing = new Sharing({ store, secrets, place: new Place({ schema: 1 }), serverFor: () => server, changed: () => undefined, now: () => clock.now, settleMs: 10 })
+    return { sharing, clock }
+  }
+  const failing = (status: number, retryAfter: number | null = null) => {
+    const calls: string[] = []
+    const fail = (what: string) => async (): Promise<never> => {
+      calls.push(what)
+      throw new SharedFailure(status, retryAfter)
+    }
+    return { calls, over: { sayInUse: fail('say'), lastInUse: fail('ask') } }
+  }
+
+  // Each wrong login counts towards the server's lockout, and this one would be made every minute.
+  it('stops with the rest of sharing at a login the server refuses, until it is entered again', async () => {
+    for (const [status, problem] of [[401, 'Sign in again'], [403, "Device login doesn't reach xrnmail"]] as const) {
+      const { calls, over } = failing(status)
+      const { sharing } = signedIn(over)
+      await sharing.sayInUse()
+      expect(sharing.view()).toMatchObject({ problem, stopped: true })
+      await sharing.sayInUse()
+      expect(await sharing.lastInUse('phone')).toBeNull()
+      expect(calls).toEqual(['say'])
+    }
+  })
+
+  it('leaves an older server alone for ten minutes, and shares with it as before', async () => {
+    const { calls, over } = failing(404)
+    const { sharing, clock } = signedIn(over)
+    expect(await sharing.lastInUse('phone')).toBeNull()
+    await sharing.sayInUse()
+    expect(calls).toEqual(['ask'])
+    expect(sharing.view()).toMatchObject({ problem: null, stopped: false })
+    await sharing.check()
+    expect(sharing.view()).toMatchObject({ problem: null, syncedAt: clock.now })
+    clock.now += 10 * 60_000
+    await sharing.sayInUse()
+    expect(calls).toEqual(['ask', 'say'])
+  })
+
+  it('waits as long as a server turning it away asks', async () => {
+    const { calls, over } = failing(429, 300)
+    const { sharing, clock } = signedIn(over)
+    await sharing.sayInUse()
+    clock.now += 299_000
+    await sharing.sayInUse()
+    expect(calls).toHaveLength(1)
+    clock.now += 1_000
+    await sharing.sayInUse()
+    expect(calls).toHaveLength(2)
+  })
+
+  it("isn't sharing's problem when there's no answer, and asks nothing with no login", async () => {
+    const { calls, over } = failing(0)
+    const { sharing } = signedIn(over)
+    expect(await sharing.lastInUse('phone')).toBeNull()
+    expect(await sharing.lastInUse('phone')).toBeNull()
+    expect(calls).toHaveLength(2)
+    expect(sharing.view()).toMatchObject({ problem: null, stopped: false })
+    sharing.disconnect()
+    expect(await sharing.lastInUse('phone')).toBeNull()
+    expect(calls).toHaveLength(2)
   })
 })
