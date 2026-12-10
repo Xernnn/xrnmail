@@ -777,6 +777,27 @@ A list is read with the same few queries however long it is (`threadRows`): one 
 order, and one for who's in all of them and what they have attached (`whoAndWhat`), never one per
 row. It's read again on every change, 200 rows at first and 200 more as it's scrolled.
 
+### Read by xrn-search
+
+`xrn-search`, the laptop helper of xrnhub's search, reads this file too: on this laptop, read-only, and
+also while xrnmail is closed. It knows `user_version` **11, 12, 13, 14** and, at any other, finds no mail. It
+reads these columns and no more:
+
+| Table | Columns |
+|---|---|
+| `messages` | `id`, `account`, `thread`, `subject`, `from_name`, `from_address`, `arrived`, `release_at`, `hidden`, `bin` |
+| `search` | `rowid`, `subject`, `sender`, `body` |
+| `outside` | `id` |
+
+It goes by what they mean here: `arrived` and `release_at` are epoch milliseconds; a message with
+`release_at` still to come, `hidden` or `bin` other than 0, or its `id` in `outside` is in no search;
+`search.rowid` is `messages.id`; `search` is folded by `unicode61 remove_diacritics 2` with đ already
+made a d; and `account` and `thread` together name what an `xrnmail://thread` link opens.
+
+`tests/search-reader.test.ts` fails when a migration is added. If those columns and their meaning are as
+they were, add its number here and to `KNOWN` in xrnhub's `launcher/xrn-search`; if not, change the
+query there as well. Until then the search finds no mail.
+
 ## xrnhub
 
 Optional. `POST /api/events` with Basic auth over https (or to this machine), and never following a
