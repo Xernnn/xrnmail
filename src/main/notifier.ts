@@ -33,8 +33,11 @@ export interface NoticeDeps {
   chime: string
   /** Whether new mail makes a sound (Settings, Notifications). */
   sound(): boolean
+  /** Whether new mail is shown without a sound just now, the phone being the one in use: false at
+   *  once, or an answer that never fails and is never long in coming. Not given, it never is. */
+  quiet?(): false | Promise<boolean>
   /** Electron's notice, as there always was: for several messages, or where actions can't be had. */
-  plain(count: number, preview: Preview | undefined, open: () => void): void
+  plain(count: number, preview: Preview | undefined, open: () => void, quiet: boolean): void
   /** Electron's notice for a Summary that landed. */
   plainSummary(count: number, senders: string[], open: () => void): void
   /** Archive or Mark read, as the thread's own buttons do. */
@@ -62,9 +65,11 @@ const MARKUP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' 
 export const asText = (text: string): string => text.replace(/[&<>]/g, (c) => MARKUP[c] ?? c)
 
 /** What notify-send is run with for one message: Open (a click on the notice), Archive and Mark read,
- *  and the words after `--`, so a subject starting with a dash is still words. */
-export function noticeArgs(preview: Preview, icon: string): string[] {
+ *  and the words after `--`, so a subject starting with a dash is still words. A [quiet] one asks the
+ *  server for no sound of its own. */
+export function noticeArgs(preview: Preview, icon: string, quiet = false): string[] {
   return [
+    ...(quiet ? ['--urgency=low', '--hint=boolean:suppress-sound:true'] : []),
     '--app-name=xrnmail', `--icon=${icon}`, '--category=email.arrived', '--hint=string:desktop-entry:xrnmail',
     '--action=default=Open', '--action=archive=Archive', '--action=read=Mark read',
     '--', preview.from || 'xrnmail', asText(preview.subject || 'No subject')
@@ -99,14 +104,21 @@ export class Notices {
     return (this.deps.now ?? Date.now)()
   }
 
-  /** New mail: one message's notice has Archive and Mark read where the desktop shows them. */
-  landed(count: number, preview?: Preview): void {
-    this.ring()
+  /** New mail: one message's notice has Archive and Mark read where the desktop shows them. With [back],
+   *  a thread came back from its snooze or its reminder: asked for at this time, so it's never quiet. */
+  landed(count: number, preview?: Preview, back = false): void {
+    const quiet = (!back && this.deps.quiet?.()) || false
+    if (quiet) void quiet.catch(() => false).then((yes) => this.tell(count, preview, yes))
+    else this.tell(count, preview, false)
+  }
+
+  private tell(count: number, preview: Preview | undefined, quiet: boolean): void {
+    if (!quiet) this.ring()
     const open = (): void => this.deps.open(preview && { account: preview.account, thread: preview.thread })
-    if (!preview || count !== 1 || this.deps.platform !== 'linux') return this.deps.plain(count, preview, open)
+    if (!preview || count !== 1 || this.deps.platform !== 'linux') return this.deps.plain(count, preview, open, quiet)
     void this.withActions().then((yes) => {
-      if (!yes) return this.deps.plain(count, preview, open)
-      this.show(preview, () => this.deps.plain(count, preview, open))
+      if (!yes) return this.deps.plain(count, preview, open, quiet)
+      this.show(preview, quiet, () => this.deps.plain(count, preview, open, quiet))
     })
   }
 
@@ -172,10 +184,10 @@ export class Notices {
     return actions
   }
 
-  private show(preview: Preview, instead: () => void): void {
+  private show(preview: Preview, quiet: boolean, instead: () => void): void {
     const started = this.now()
     const ref = { account: preview.account, thread: preview.thread }
-    const running = this.deps.runner.start(NOTIFY_SEND, noticeArgs(preview, this.deps.icon))
+    const running = this.deps.runner.start(NOTIFY_SEND, noticeArgs(preview, this.deps.icon, quiet))
     let stopped = false
     const notice = { stop: () => { stopped = true; running.stop() } }
     this.waiting.push(notice)

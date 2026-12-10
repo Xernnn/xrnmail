@@ -30,7 +30,7 @@ let store: Store
 let secrets: MemorySecrets
 let clock: number
 let changed: Mock<() => void>
-let landed: Mock<(count: number, preview?: { from: string; subject: string; account: string; thread: string }) => void>
+let landed: Mock<(count: number, preview?: { from: string; subject: string; account: string; thread: string }, back?: boolean) => void>
 let summarized: Mock<(count: number, senders: string[]) => void>
 let post: Mock<(url: string, init: { body: string; redirect: string }) => Promise<{ ok: boolean }>>
 let service: MailService
@@ -1098,7 +1098,19 @@ describe('snoozing', () => {
     const thread = ref('Later')
     service.snooze([thread], clock + 3_600_000)
     await later(3_600_000 + 1000)
-    expect(landed).toHaveBeenCalledWith(1, { from: 'Ada Lovelace', subject: 'Later', ...thread })
+    expect(landed).toHaveBeenCalledWith(1, { from: 'Ada Lovelace', subject: 'Later', ...thread }, true)
+  })
+
+  // Asked for at this time, so its notice isn't one that goes quiet while the phone is in use.
+  it('says a thread came back when it lands with new mail, and not for new mail alone', async () => {
+    service.saveBatch({ ...service.settings().batch, live: false, times: ['13:00'] })
+    service.snooze([ref('Later')], at(13))
+    gmail.add(rawMail({ subject: 'News' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 31)
+    await service.syncAll()
+    clock = at(13, 0, 6) + 20_000
+    await service.tick()
+    expect(landed.mock.calls).toEqual([[2, undefined, true]])
   })
 
   it('a new reply wakes it early', async () => {
@@ -1257,7 +1269,7 @@ describe('reminders', () => {
     service.remind(id, clock + 3_600_000)
     await later(3_600_000 + 1000)
     const thread = ref('Any news?')
-    expect(landed).toHaveBeenCalledWith(1, { from: 'Me', subject: 'Any news?', ...thread })
+    expect(landed).toHaveBeenCalledWith(1, { from: 'Me', subject: 'Any news?', ...thread }, true)
   })
 
   // A reminder that came due while the laptop was off or asleep was told of as "1 new message" at

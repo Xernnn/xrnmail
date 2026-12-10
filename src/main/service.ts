@@ -86,6 +86,7 @@ const DEFAULT_SETTINGS: Settings = {
   muted: [],
   notifyFocusedOnly: false,
   sound: false,
+  quietElsewhere: true,
   undoSeconds: 10,
   undoActionSeconds: 5,
   defaultReply: 'reply',
@@ -171,8 +172,8 @@ export interface ServiceDeps {
   /** Something on screen may be out of date. */
   changed(): void
   /** New mail landed. [preview] says who and what, and which thread it's in, when it's one message
-   *  found the moment it came. */
-  landed?(count: number, preview?: Landed): void
+   *  found the moment it came. [back] when a thread back from its snooze or reminder is among them. */
+  landed?(count: number, preview?: Landed, back?: boolean): void
   /** A Summary landed: how many messages it brought, and who from. */
   summarized?(count: number, senders: string[]): void
   /** New mail came from these senders, so their faces are worth looking up now, not when it's read. */
@@ -1420,7 +1421,8 @@ export class MailService {
       // new message's does, and opens it. No new mail came, so "1 new message" would be a notice
       // about nothing.
       const only = loud === 1 && back.length === 1 && back[0] ? this.previewOf(back[0], now) : undefined
-      if (only) this.deps.landed?.(1, only)
+      if (only) this.deps.landed?.(1, only, true)
+      else if (back.length > 0) this.deps.landed?.(loud, undefined, true)
       else if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
       const summary = summed.filter(told)
@@ -2754,6 +2756,7 @@ export class MailService {
       muted: patch.muted ? cleanSenders(patch.muted) : settings.muted,
       notifyFocusedOnly: patch.notifyFocusedOnly ?? settings.notifyFocusedOnly,
       sound: patch.sound ?? settings.sound,
+      quietElsewhere: patch.quietElsewhere ?? settings.quietElsewhere,
       undoSeconds: patch.undoSeconds === undefined ? settings.undoSeconds : clamp(patch.undoSeconds, 0, 30),
       undoActionSeconds: patch.undoActionSeconds === undefined ? settings.undoActionSeconds : clamp(patch.undoActionSeconds, 1, 30),
       defaultReply: patch.defaultReply ?? settings.defaultReply,
@@ -2892,6 +2895,16 @@ export class MailService {
 
   releaseShare(why: string): void {
     this.sharing.release(why)
+  }
+
+  /** Tells the phone, through the home server, that this laptop is in use. */
+  sayInUse(): Promise<void> {
+    return this.sharing.sayInUse()
+  }
+
+  /** How many milliseconds ago the phone said it was in use; null when it hasn't lately, or can't be told. */
+  phoneInUse(): Promise<number | null> {
+    return this.sharing.lastInUse('phone')
   }
 
   /** Shared settings the phone changed, each cleaned as the same change from this laptop's own page

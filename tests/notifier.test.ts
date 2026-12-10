@@ -170,6 +170,56 @@ describe('notices with no buttons', () => {
   })
 })
 
+describe('new mail while the phone is the one in use', () => {
+  const yes = async (): Promise<boolean> => true
+  const no = async (): Promise<boolean> => false
+
+  it('is shown with its buttons, low and with no sound, the server asked for none of its own', async () => {
+    const { runner, ran, started } = fakeRunner()
+    const { deps, notices: shown } = notices(runner, { sound: () => true, quiet: yes })
+    shown.landed(1, preview)
+    await settle()
+    expect(started.map((s) => s.args)).toEqual([noticeArgs(preview, deps.icon, true)])
+    expect(started[0]?.args.slice(0, 2)).toEqual(['--urgency=low', '--hint=boolean:suppress-sound:true'])
+    expect(started[0]?.args.slice(2)).toEqual(noticeArgs(preview, deps.icon))
+    expect(ran.map(([file]) => file)).toEqual(['gdbus']) // and no chime
+  })
+
+  it("is Electron's silent notice for several messages, and where there are no buttons", async () => {
+    const { runner, ran } = fakeRunner(async () => "(['body'],)")
+    const { deps, notices: shown } = notices(runner, { sound: () => true, quiet: yes })
+    shown.landed(3)
+    shown.landed(1, preview)
+    await settle()
+    expect(deps.plain.mock.calls.map((call) => [call[0], call[3]])).toEqual([[3, true], [1, true]])
+    expect(ran.filter(([file]) => file !== 'gdbus')).toEqual([])
+  })
+
+  it('is an ordinary notice when the phone is put down, or that fails: never none', async () => {
+    for (const quiet of [no, async () => { throw new Error('no answer') }, () => false as const]) {
+      const { runner, ran } = fakeRunner()
+      const { deps, notices: shown } = notices(runner, { sound: () => true, quiet })
+      shown.landed(3)
+      await settle()
+      expect(deps.plain.mock.calls.map((call) => [call[0], call[3]])).toEqual([[3, false]])
+      expect(ran.map(([file]) => file)).toContain('pw-play')
+    }
+  })
+
+  it("holds nothing up while it asks, and a Summary or a thread back from its snooze doesn't ask", async () => {
+    const quiet = vi.fn(() => new Promise<boolean>(() => undefined)) // never answers
+    const { runner } = fakeRunner()
+    const { deps, notices: shown } = notices(runner, { quiet })
+    shown.landed(3)
+    expect(quiet).toHaveBeenCalledTimes(1)
+    shown.landed(2, undefined, true)
+    shown.summarized(4, ['Weekly Digest'])
+    expect(quiet).toHaveBeenCalledTimes(1)
+    expect(deps.plain.mock.calls.map((call) => [call[0], call[3]])).toEqual([[2, false]])
+    expect(deps.plainSummary).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('the sound', () => {
   const players = (ran: [string, string[]][]): [string, string[]][] => ran.filter(([file]) => file !== 'gdbus')
 
