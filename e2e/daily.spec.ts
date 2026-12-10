@@ -2943,6 +2943,40 @@ test('the notice for a new message opens that message, in the inbox', async () =
   await expect(page.locator('.threads .thread.on')).toContainText('Just in')
 })
 
+// xrnhub's search opens a thread, or a search here, by an xrnmail: link, which any web page could too.
+test('an xrnmail: link opens its thread or fills in the search, and nothing else', async () => {
+  run = await launch()
+  const { page, gmail, app, data } = run
+  gmail.add(rawMail({ subject: 'Older' }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Floor plan', from: 'Mai Tran <mai@example.com>', text: 'The flat, measured' }), { arrived: earlier(0.1), thread: 77n })
+  await signIn(run)
+  const open = (link: string): Promise<void> => app.evaluate(({ app }, link) => void app.emit('second-instance', {}, ['xrnmail', '--appimage-extract-and-run', link], '/'), link)
+  const box = page.getByRole('combobox', { name: 'Search' })
+  await expect(page.locator('.threads').getByText('Floor plan')).toBeVisible()
+  await page.getByRole('button', { name: /^Sent/ }).click()
+
+  for (const link of ['xrnmail://thread/me%40example.com/78', 'xrnmail://archive/me%40example.com/77', 'xrnmail://thread/lee%40example.com/77', 'xrnmail://search?q=']) await open(link)
+  await expect(page.locator('.view-title')).toHaveText('Sent')
+  await expect(page.locator('.thread-subject')).toHaveCount(0)
+
+  await open('xrnmail://thread/me%40example.com/77')
+  await expect(page.locator('.thread-subject')).toHaveText('Floor plan')
+  await expect(page.locator('.view-title')).toHaveText('Inbox')
+
+  await open('xrnmail://search?q=plan%20%3Cb%3Emai')
+  await expect(box).toHaveValue('plan <b>mai')
+  await open('xrnmail://search?q=floor')
+  await expect(box).toHaveValue('floor')
+  await expect(page.locator('.threads .thread')).toHaveCount(1)
+  // Nobody typed it, so it isn't among the recent searches.
+  expect(await page.evaluate(() => window.mail.searches())).toEqual([])
+
+  // Started by a link: it waits for the page.
+  await app.close()
+  run = await launch({ gmail, data, args: ['xrnmail://thread/me%40example.com/77'] })
+  await expect(run.page.locator('.thread-subject')).toHaveText('Floor plan')
+})
+
 // Going to the place already shown emptied the list for its skeleton, and nothing asked for it again,
 // so the grey rows stayed until the next sync happened to change something.
 test('the place already shown, clicked again or reached from a notice, lists its mail again at once', async () => {

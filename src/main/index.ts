@@ -25,6 +25,7 @@ import { installed, launcherFolders, mailLinks, useForMailLinks, type Run } from
 import { Parser } from './parser'
 import readMail from './parse-worker?nodeWorker'
 import { Avatars, pictureSize, sniff, webSources, type Picture, type PictureSources } from './avatars'
+import { appLinkIn, AppLinks } from './app-links'
 import { allowImages, devServerUrl, handle, handleFrom, lockDownContents, lockDownNetwork } from './guard'
 import { openAttachment, xdgFiletype } from './opening'
 import { LOOK_PARTITION, LOOK_SCHEME, lookToken, lookType, lookUrl, Looks } from './look'
@@ -217,6 +218,9 @@ async function composeTo(url: string): Promise<void> {
 
 const MAILTO = /^mailto:/i
 const mailtoIn = (argv: string[]): string | undefined => argv.find((arg) => MAILTO.test(arg))
+
+/** `xrnmail:` links, opened in the main window (app-links.ts). */
+const appLinks = new AppLinks((ref) => mail?.hasThread(ref) ?? false, () => window?.webContents.send('link'))
 
 /** Each .eml file named, read-only in a window of its own; one that can't be read says why there. */
 function openFiles(paths: string[]): void {
@@ -617,6 +621,7 @@ function register(service: MailService, avatars: Avatars): void {
   handle('draft', (id: unknown) => service.draft(number(id)))
   handle('openThreadWindow', (account: unknown, thread: unknown, bins: unknown) =>
     showSolo({ kind: 'thread', account: text(account, 320), thread: text(thread, 64), bins: bins === true }))
+  handle('takeLink', () => appLinks.take())
   handle('openDraftWindow', (id: unknown) => showSolo({ kind: 'draft', id: number(id) }))
   handle('showDraftWindow', (id: unknown) => {
     const shown = solos.get(soloKey({ kind: 'draft', id: number(id) }))
@@ -952,7 +957,9 @@ app.on('second-instance', (_event, argv, from) => {
   if (files.length > 0) return openFiles(files)
   showWindow()
   const url = mailtoIn(argv)
-  if (url) background(composeTo(url))
+  if (url) return background(composeTo(url))
+  const link = appLinkIn(argv)
+  if (link) appLinks.open(link)
 })
 app.on('window-all-closed', () => { if (quitting || !tray) app.quit() })
 // Before the app is ready, as Electron asks: the address a file being looked at is served from.
@@ -1057,6 +1064,8 @@ void app.whenReady().then(() => {
     }
   }
   createWindow(store, tray !== null && startedHidden(process.argv))
+  const link = appLinkIn(process.argv)
+  if (link) appLinks.open(link) // the page takes it once it's up
   const opening = mailtoIn(process.argv)
   if (opening) window?.webContents.once('did-finish-load', () => background(composeTo(opening)))
   // Started from a file manager's Open With, or `xrnmail some.eml`: from where it was started, which
