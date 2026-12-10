@@ -751,6 +751,22 @@ keyring can't decrypt, asks for the account to be added again.
 Mail itself sits in `mail.sqlite` in the app's profile, readable only by this user, and isn't
 encrypted. Full-disk encryption covers that.
 
+## Links from outside
+
+`xrnmail:` links, which the desktop entry takes as it takes `mailto:`, let another app's search open
+something here (`app-links.ts`):
+
+| Link | Shows |
+|---|---|
+| `xrnmail://thread/<account>/<thread>` | that thread, as a click on its notice does |
+| `xrnmail://search?q=<words>` | the search box, with the words in it |
+
+Each part is percent-encoded. Any web page can open one, so there's no link that writes, sends, moves
+or deletes, and none is answered. A thread opened is marked read as Settings say, the same as from the
+list. A link that isn't one of these, one over-long, and a thread or an account that isn't here (or
+whose batch hasn't landed, or that's in Trash or Spam) bring the window up and change nothing in it.
+The words of a search join the recent ones only once the search is used.
+
 ## Storage
 
 `MIGRATIONS` in `store.ts` lists every change to the file in order, and `PRAGMA user_version` records how

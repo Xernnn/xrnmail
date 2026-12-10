@@ -328,6 +328,10 @@ To have mail links open here, press Use for mail links in Settings, General afte
 runs `xdg-mime default xrnmail.desktop x-scheme-handler/mailto`; once they do, it says Default. A
 browser may keep its own choice for mail links (in Firefox and Zen: Settings, Applications, mailto).
 
+Another app can open a thread with `xrnmail://thread/<account>/<thread>`, or fill in the search box with
+`xrnmail://search?q=<words>`; xrnhub's search does. Such a link only ever shows something
+([design notes](docs/design.md#links-from-outside)).
+
 ## Live mail
 
 With Settings, Batches set to **As it arrives**, mail is live: there's no button to press and nothing
@@ -567,7 +571,7 @@ npm run app:install            # build an AppImage and add it to the launcher
 
 `npm run app:install` (`scripts/install-linux-app.sh`) builds an AppImage into `dist/`, puts it at
 `~/Applications/xrnmail.AppImage`, and adds a launcher (`~/.local/share/applications/xrnmail.desktop`)
-that also takes `mailto:` links and `.eml` files, is found by searching for mail, and has New Message
+that also takes `mailto:` and `xrnmail:` links and `.eml` files, is found by searching for mail, and has New Message
 on its right-click menu. Run it again to update: the new file is renamed over the old one, so
 a running copy carries on. The launcher and Start at login run the AppImage with
 `--appimage-extract-and-run`, from an unpacked copy in `~/.cache/xrnmail`, not from a FUSE mount

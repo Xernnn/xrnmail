@@ -126,6 +126,12 @@ const api: MailApi = {
     const relay = (_event: IpcRendererEvent, ref: ThreadRef): void => listener(ref)
     ipcRenderer.on('open-thread', relay)
     return () => ipcRenderer.removeListener('open-thread', relay)
+  },
+  takeLink: () => call('takeLink'),
+  onLink: (listener) => {
+    const relay = (_event: IpcRendererEvent): void => listener()
+    ipcRenderer.on('link', relay)
+    return () => ipcRenderer.removeListener('link', relay)
   }
 }
 

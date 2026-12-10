@@ -46,7 +46,7 @@ install -m 644 resources/icon.png "$ICON_DIR/${APP_ID}.png"
 # running app through the link to that socket in its profile.
 #
 # New Message is the launcher's right-click entry: an empty mail link, which opens the composer as a
-# link from a page does.
+# link from a page does. xrnmail: links (src/main/app-links.ts) come in by the same entry.
 #
 # Paths are in quotes only when they need them: xdg-open, which opens links for every program that has no
 # way of its own, splits Exec at spaces and keeps the quotes as part of the name, so it found no program
@@ -64,7 +64,7 @@ Exec=${RUN} %U
 Icon=${ICON_DIR}/${APP_ID}.png
 Terminal=false
 Categories=Network;Email;
-MimeType=x-scheme-handler/mailto;message/rfc822;
+MimeType=x-scheme-handler/mailto;x-scheme-handler/xrnmail;message/rfc822;
 StartupWMClass=xrnmail
 X-GNOME-UsesNotifications=true
 Actions=NewMessage;

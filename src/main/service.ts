@@ -1798,6 +1798,11 @@ export class MailService {
     return this.old.bring(targets)
   }
 
+  /** Whether there's a thread to show by that name, outside Trash and Spam. */
+  hasThread(ref: ThreadRef): boolean {
+    return this.store.hasThread(ref.account, ref.thread, this.deps.now())
+  }
+
   /** Opening a thread reads it, here and on the server, unless [read] is false (Settings can ask for a
    *  wait first, or for nothing until it's marked read). Only what could be seen counts. It goes to the
    *  top of Recently Seen too, unless it was opened from there: that list keeps still while it's read. */
