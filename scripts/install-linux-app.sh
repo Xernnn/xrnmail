@@ -47,6 +47,12 @@ install -m 644 resources/icon.png "$ICON_DIR/${APP_ID}.png"
 #
 # New Message is the launcher's right-click entry: an empty mail link, which opens the composer as a
 # link from a page does.
+#
+# Paths are in quotes only when they need them: xdg-open, which opens links for every program that has no
+# way of its own, splits Exec at spaces and keeps the quotes as part of the name, so it found no program
+# called "…/xrnmail.AppImage" and every link it was given went nowhere.
+in_exec() { if [[ "$1" =~ ^[A-Za-z0-9_@+=:,./~-]+$ ]]; then printf '%s' "$1"; else printf '"%s"' "$1"; fi; }
+RUN="env NO_CLEANUP=1 $(in_exec "TMPDIR=${UNPACK_DIR}") $(in_exec "$TARGET") --appimage-extract-and-run"
 cat > "$DESKTOP_DIR/${APP_ID}.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -54,7 +60,7 @@ Name=xrnmail
 GenericName=Mail
 Comment=All your mail accounts in one place, delivered in batches
 Keywords=email;inbox;
-Exec=env NO_CLEANUP=1 "TMPDIR=${UNPACK_DIR}" "${TARGET}" --appimage-extract-and-run %U
+Exec=${RUN} %U
 Icon=${ICON_DIR}/${APP_ID}.png
 Terminal=false
 Categories=Network;Email;
@@ -65,7 +71,7 @@ Actions=NewMessage;
 
 [Desktop Action NewMessage]
 Name=New Message
-Exec=env NO_CLEANUP=1 "TMPDIR=${UNPACK_DIR}" "${TARGET}" --appimage-extract-and-run mailto:
+Exec=${RUN} mailto:
 DESKTOP
 chmod 644 "$DESKTOP_DIR/${APP_ID}.desktop"
 
