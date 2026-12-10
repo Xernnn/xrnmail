@@ -316,6 +316,9 @@ export interface ThreadRef {
   thread: string
 }
 
+/** What an `xrnmail:` link, opened outside the app, asks the window to show. */
+export type AppLink = { kind: 'thread'; ref: ThreadRef } | { kind: 'search'; text: string }
+
 /** What a message's headers say about where it came from and how, for its details. A receiving
  *  server wrote these, as far as anything here can tell, and they're shown as what it wrote down. */
 export interface HeaderDetails {
@@ -736,6 +739,10 @@ export interface MailApi {
   onCompose(listener: (draft: Draft) => void): () => void
   /** A notice for one new message was clicked, and this is its thread. */
   onOpenThread(listener: (ref: ThreadRef) => void): () => void
+  /** The `xrnmail:` link waiting to be shown, which is then gone. */
+  takeLink(): Promise<AppLink | null>
+  /** Another link was opened and is waiting. */
+  onLink(listener: () => void): () => void
   onCommand(listener: (command: AppCommand) => void): () => void
   version(): Promise<string>
 }

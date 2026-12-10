@@ -1021,6 +1021,11 @@ export class Store {
     this.db.prepare('UPDATE pending SET due = ? WHERE due > ?').run(now, now)
   }
 
+  /** Whether a thread has anything `thread` would show, without reading it. */
+  hasThread(account: string, thread: string, now: number): boolean {
+    return this.one('SELECT 1 AS yes FROM messages WHERE account = ? AND thread = ? AND release_at <= ? AND hidden = 0 AND bin = 0 LIMIT 1', account, thread, now) !== undefined
+  }
+
   /** One thread, as one list of messages. A copy in two folders is still one message. */
   thread(account: string, thread: string, now: number, bins = false): MessageView[] {
     const rows = this.all(
