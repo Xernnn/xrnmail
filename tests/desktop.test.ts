@@ -50,4 +50,11 @@ describe('a notification', () => {
     notify(1, { from: 'Ada', subject }, () => undefined)
     expect(shown[0]?.body).toBe(subject)
   })
+
+  it('makes no sound when it should be quiet, and is as it always was otherwise', () => {
+    notify(2, undefined, () => undefined, true)
+    notify(2, undefined, () => undefined)
+    expect(shown[0]).toMatchObject({ body: '2 new messages', silent: true, urgency: 'low' })
+    expect(shown[1]).not.toHaveProperty('silent')
+  })
 })

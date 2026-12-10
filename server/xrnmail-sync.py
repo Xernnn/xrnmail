@@ -21,6 +21,13 @@ plus `bcrypt` to read the htpasswd file the other xrn servers share.
                               412 if the copy here isn't the one the device last saw. The body
                               may come gzipped (Content-Encoding: gzip), and /state answers say
                               so (Accept-Encoding: gzip)
+    PUT  /presence            {"device": "laptop"|"phone"}: that device is in use just now. Each
+                              says so once a minute while it is, so the other can show its new mail
+                              without a sound. Kept in memory only, never in the document or on
+                              disk, and it ends no one's wait on /state
+    GET  /presence            how long ago each said so last, in milliseconds by this machine's
+                              clock, as {"laptop": 12000, "phone": 95000}; a device that hasn't
+                              within PRESENCE_KEEP_S is left out
     GET  /versions            the earlier copies kept here, newest first, as a JSON list of
                               {id, version, updated, by}
     GET  /versions/<id>       one earlier copy
@@ -82,6 +89,8 @@ FAIL_LIMIT = 10  # wrong logins from one address within FAIL_WINDOW_S, then 429 
 FAIL_WINDOW_S = 15 * 60
 MAX_WAIT_S = 30  # Funnel and phones' networks drop a quiet connection not long after
 GONE_CHECK_S = 1  # how often a long-poll looks whether its caller has gone
+MAX_PRESENCE_BODY = 1024
+PRESENCE_KEEP_S = 10 * 60  # a device last in use longer ago than this is simply not in use
 KEEP_VERSIONS = 20
 KEEP_DAYS = 60
 KEEP_TAGS = 1000  # a device this many writes behind is asked, as it can't be told it's on the same line
@@ -91,6 +100,8 @@ HISTORY_ID = re.compile(r"\d{1,12}")
 DAILY_ID = re.compile(r"\d{4}-\d{2}-\d{2}")
 # What the document holds at its top, and what each must be.
 PARTS = {"schema": int, "settings": dict, "threads": dict, "early": dict}
+# The devices that say when they're in use.
+DEVICES = ("laptop", "phone")
 # What /update/ may serve: a plain file name, no path, no leading dot.
 UPDATE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(?:json|apk)")
 UPDATE_TYPES = {
@@ -107,6 +118,8 @@ SECURITY_HEADERS = {
 args = None
 lock = threading.Lock()  # state.json, history/ and daily/
 changed = threading.Condition(lock)  # a write has landed
+presence_lock = threading.Lock()  # its own, so a heartbeat never waits on /state or wakes a long-poll
+presence = {}  # user -> {device: when it last said it's in use, by steady_clock()}
 auth_cache = {}  # sha256(user:password) -> (user, expires, users-file mtime)
 fail_lock = threading.Lock()
 fail_settled = threading.Condition(fail_lock)  # a login being checked has been settled
@@ -573,6 +586,25 @@ def earlier_path(user, name):
     return None
 
 
+def steady_clock():
+    """Seconds that only go forward, the ones this machine slept through counted where the system can
+    (a phone as the server sleeps): without them a device gone for an hour could look just used."""
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
+def note_presence(user, device):
+    with presence_lock:
+        presence.setdefault(user, {})[device] = steady_clock()
+
+
+def last_present(user):
+    """How many milliseconds ago each of [user]'s devices said it was in use, the recent ones only."""
+    with presence_lock:
+        now = steady_clock()
+        ago = {device: now - at for device, at in presence.get(user, {}).items()}
+    return {device: int(s * 1000) for device, s in ago.items() if s <= PRESENCE_KEEP_S}
+
+
 def etag_version(header):
     return (header or "").strip().removeprefix("W/").strip('"')
 
@@ -737,12 +769,14 @@ class Handler(BaseHTTPRequestHandler):
         path, query = self.route()
         if path == "/health":
             return self.send(200, "ok")
-        known = path in ("/state", "/versions")
+        known = path in ("/state", "/versions", "/presence")
         if not known and not path.startswith(("/versions/", "/update/")):
             return self.send(404, "not found")
         user = self.login()
         if not user:
             return
+        if path == "/presence":
+            return self.send(200, json.dumps(last_present(user)), "application/json; charset=utf-8")
         if path == "/versions":
             return self.send(200, json.dumps(earlier_copies(user)), "application/json; charset=utf-8")
         if path.startswith("/versions/"):
@@ -814,22 +848,46 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 shutil.copyfileobj(f, self.wfile)
 
-    def do_PUT(self):
-        path, _ = self.route()
-        if path != "/state":
-            return self.send(404, "not found")
-        user = self.login()
-        if not user:
-            return
-        length = self.length(MAX_BODY)
+    def body(self, limit):
+        """The request body as it was sent, or None once an error has been answered."""
+        length = self.length(limit)
         if length is None:
-            return
+            return None
         raw = self.rfile.read(length)
         if len(raw) < length:
             # The connection closed part way: Funnel cuts this side off when the device's side
             # drops. What came is no document, so it isn't read as one.
             self.close_connection = True
-            return self.send(400, "the upload stopped short")
+            self.send(400, "the upload stopped short")
+            return None
+        return raw
+
+    def put_presence(self, user):
+        raw = self.body(MAX_PRESENCE_BODY)
+        if raw is None:
+            return
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            return self.send(400, "the body isn't JSON")
+        device = data.get("device") if isinstance(data, dict) else None
+        if not isinstance(device, str) or device not in DEVICES:
+            return self.send(400, "device must be laptop or phone")
+        note_presence(user, device)
+        self.send(200, '{"ok":true}', "application/json")
+
+    def do_PUT(self):
+        path, _ = self.route()
+        if path not in ("/state", "/presence"):
+            return self.send(404, "not found")
+        user = self.login()
+        if not user:
+            return
+        if path == "/presence":
+            return self.put_presence(user)
+        raw = self.body(MAX_BODY)
+        if raw is None:
+            return
         raw = self.unpacked(raw)
         if raw is None:
             return

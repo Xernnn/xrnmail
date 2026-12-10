@@ -16,7 +16,9 @@ import { parseMailto } from './compose'
 import { addContextMenu, appMenu, AppTray, notify, notifySummary, ownCommand, resourceFile, setStartAtLogin, setUpSpelling, startedHidden } from './desktop'
 import { DraftFiles } from './draft-files'
 import { watchNetwork } from './network'
+import { laptopInUse } from './in-use'
 import { Notices, systemRunner } from './notifier'
+import { Presence } from './presence'
 import { passwordStoreSwitch } from './password-store'
 import { filesIn, letterDetail, letterDetails, Letters, letterView } from './letters'
 import { installed, launcherFolders, mailLinks, useForMailLinks, type Run } from './mail-links'
@@ -984,12 +986,21 @@ void app.whenReady().then(() => {
   const syncLog = new SyncLog(join(app.getPath('userData'), 'sync.log'))
   // A notice for one message opens it, and its Archive and Mark read act as the thread's own buttons
   // do, with no window needed; one for several brings the window up.
+  // The UI tests run beside someone at work on this laptop, and tell no one of it.
+  const inUse = test['XRNMAIL_DATA'] ? null : laptopInUse(powerMonitor)
+  const presence = inUse && new Presence({
+    on: () => mail?.settings().quietElsewhere === true,
+    inUse: inUse.now,
+    say: () => mail?.sayInUse() ?? Promise.resolve(),
+    phone: () => mail?.phoneInUse() ?? Promise.resolve(null)
+  })
   const notices = new Notices({
     runner: systemRunner,
     platform: process.platform,
     icon: resourceFile('icon.png'),
     chime: resourceFile('new-mail.wav'),
     sound: () => mail?.settings().sound === true,
+    quiet: () => presence?.quiet() ?? false,
     plain: notify,
     plainSummary: notifySummary,
     act: (ref, action) => {
@@ -1022,12 +1033,13 @@ void app.whenReady().then(() => {
     // Read through Date each time, so the UI tests can move the main process's clock on.
     now: () => Date.now(),
     changed: tellPage,
-    landed: test['XRNMAIL_DATA'] ? undefined : (count, preview) => notices.landed(count, preview),
+    landed: test['XRNMAIL_DATA'] ? undefined : (count, preview, back) => notices.landed(count, preview, back),
     summarized: test['XRNMAIL_DATA'] ? undefined : (count, senders) => notices.summarized(count, senders),
     earlyWaitSeconds: test['XRNMAIL_EARLY_WAIT'] ? Number(test['XRNMAIL_EARLY_WAIT']) : undefined,
     failed: (failure) => syncLog.write(failure)
   })
   mail = service
+  presence?.start()
   register(service, avatars)
   Menu.setApplicationMenu(appMenu({ command: tellCommand, sync: () => background(service.syncAll()) }))
   setUpSpelling()
@@ -1079,6 +1091,8 @@ void app.whenReady().then(() => {
     // Mail waiting out Undo would otherwise sit here until the next launch.
     event.preventDefault()
     stopNetwork()
+    presence?.stop()
+    inUse?.stop()
     service.stopWatching()
     const giveUp = new Promise((resolve) => setTimeout(resolve, FINISH_WAIT_MS))
     void Promise.race([service.finishUp().catch(() => undefined), giveUp]).finally(() => {

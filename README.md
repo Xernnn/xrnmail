@@ -21,7 +21,7 @@ adds to it or leaves out, is under [Where it differs](#where-it-differs-from-edi
 *In batches: the next delivery and what's waiting sit over the list, and Deliver now lets it in early.
 More pictures are under [Pictures](#pictures).*
 
-Version 1.4.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
+Version 1.5.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
 [imapflow](https://imapflow.com) for IMAP, nodemailer for SMTP and SQLite (`node:sqlite`) for the mail
 kept on the laptop.
 
@@ -233,7 +233,9 @@ kept on the laptop.
   in the inbox. A notice for one message has Archive and Mark read on it too, where the desktop's
   notification server shows buttons, and they work with the window closed. Settings, Notifications,
   Sound adds a soft two-note chime to each notice (off to start with), which keeps quiet while the
-  desktop's notifications are silenced (Omarchy's, mako, dunst or SwayNC). With Focused and Other,
+  desktop's notifications are silenced (Omarchy's, mako, dunst or SwayNC). Shared with the phone,
+  new mail makes no sound here while you're on the phone and not at the laptop, and the other way
+  round (Settings, Notifications, Quiet while on the other device). With Focused and Other,
   mail in Other can arrive unannounced (Settings, Notifications). A thread back from a snooze or a
   reminder is named on its notice as a new message is. Since 1.2.1 one is told of only while it
   waits in the inbox, not after a reply brought it back early, not on an account whose
