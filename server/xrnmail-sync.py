@@ -933,6 +933,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, '{"ok":true}', "application/json", doc_headers(doc))
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # Five, the default, is fewer than can come together: the sixth waited a second for its next try,
+    # or was cut off.
+    request_queue_size = 128
+
+
 def main():
     global args
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -944,8 +951,7 @@ def main():
     args.data = os.path.expanduser(args.data)
     args.users = os.path.expanduser(args.users)
     os.umask(0o077)  # the documents name who the owner writes to; no one else on the machine reads them
-    srv = ThreadingHTTPServer((args.host, args.port), Handler)
-    srv.daemon_threads = True
+    srv = Server((args.host, args.port), Handler)
     sys.stderr.write(f"xrnmail-sync on http://{args.host}:{args.port}, data in {args.data}\n")
     srv.serve_forever()
 
