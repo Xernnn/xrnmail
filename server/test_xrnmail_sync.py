@@ -20,7 +20,6 @@ import unittest.mock
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("xrnmail_sync", os.path.join(HERE, "xrnmail-sync.py"))
@@ -30,16 +29,27 @@ spec.loader.exec_module(srv)
 RIGHT = "secret"
 
 
-class LoopbackServer(ThreadingHTTPServer):
-    request_queue_size = 64  # room for requests sent side by side, so none waits to connect
-
-
 def document(*vip, snooze=None):
     """A made-up shared document: straight-through senders, and a snoozed thread if asked."""
     doc = {"schema": 1, "settings": {"batch": {"live": False, "times": ["09:00"], "vip": list(vip), "earlyPerDay": 1}}}
     if snooze:
         doc["threads"] = {f"alex@example.com\n{snooze}": {"snooze": {"until": 1790000000000, "at": 1789990000000}}}
     return doc
+
+
+class ServerTest(unittest.TestCase):
+    def test_requests_that_come_together_all_wait_their_turn(self):
+        """As many as come at once are let in, also while the server is busy with another."""
+        httpd = srv.Server(("127.0.0.1", 0), srv.Handler)  # listening, and not answering yet
+        callers = []
+        try:
+            for _ in range(60):
+                callers.append(socket.create_connection(httpd.server_address, timeout=0.5))
+        finally:
+            for c in callers:
+                c.close()
+            httpd.server_close()
+        self.assertEqual(60, len(callers))
 
 
 class SyncServerTest(unittest.TestCase):
@@ -58,8 +68,7 @@ class SyncServerTest(unittest.TestCase):
         srv.checking.clear()
         srv.auth_cache.clear()
         srv.presence.clear()
-        self.httpd = LoopbackServer(("127.0.0.1", 0), srv.Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = srv.Server(("127.0.0.1", 0), srv.Handler)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
