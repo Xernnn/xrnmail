@@ -203,7 +203,7 @@ test('remind if no reply, chosen as a message is written, is kept with the draft
   await box.getByLabel('Subject').fill('Quote please')
   const bell = box.getByRole('button', { name: 'Remind if no reply' })
   await bell.click()
-  await page.getByRole('button', { name: /^Next week/ }).click()
+  await page.getByRole('button', { name: /^Tomorrow/ }).click() // every day has it; Next week can match Next weekend or be left out
   await expect(bell).toHaveClass(/\bon\b/)
   await box.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: /^Drafts/ }).click()
