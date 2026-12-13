@@ -11,6 +11,7 @@ import type {
 import { cleanRule } from '@shared/rules'
 import { soloKey, soloQuery, type Solo } from '@shared/solo'
 import { allInboxesUnread, SENDER_LISTS } from '@shared/types'
+import { inQuietHours } from '@shared/quiet'
 import { batchSettings, number, profile, summarySettings, text, texts } from './checks'
 import { parseMailto } from './compose'
 import { addContextMenu, appMenu, AppTray, notify, notifySummary, ownCommand, resourceFile, setStartAtLogin, setUpSpelling, startedHidden } from './desktop'
@@ -271,7 +272,7 @@ const MAX_LINK = 64 * 1024
 /** How much of a message's source View original shows; Save as .eml keeps all of it. */
 const ORIGINAL_SHOWN = 2 * 1024 * 1024
 
-const SCOPED = ['starred', 'pinned', 'snoozed', 'reminders', 'sent', 'all', 'archive', 'trash', 'spam', 'unread', 'attachments', 'today', 'recent', 'summary'] as const
+const SCOPED = ['starred', 'pinned', 'snoozed', 'reminders', 'sent', 'all', 'archive', 'trash', 'spam', 'unread', 'attachments', 'today', 'recent', 'summary', 'newSenders'] as const
 const SECTIONS: AssistantSection[] = ['packages', 'travel', 'money', 'events']
 
 function listQuery(value: unknown): ListQuery {
@@ -492,6 +493,7 @@ function register(service: MailService, avatars: Avatars): void {
   })
   handle('unsnooze', (refs: unknown) => service.unsnooze(targets(refs)))
   handle('remind', (message: unknown, until: unknown) => service.remind(number(message), number(until)))
+  handle('remindThreads', (refs: unknown, until: unknown) => service.remindThreads(targets(refs), number(until)))
   handle('unremind', (refs: unknown) => service.unremind(targets(refs)))
   handle('pin', async (refs: unknown, on: unknown) => {
     const chosen = targets(refs)
@@ -1008,6 +1010,7 @@ void app.whenReady().then(() => {
     chime: resourceFile('new-mail.wav'),
     sound: () => mail?.settings().sound === true,
     quiet: () => presence?.quiet() ?? false,
+    quietHours: () => mail !== null && inQuietHours(mail.settings().quietHours, Date.now()),
     plain: notify,
     plainSummary: notifySummary,
     act: (ref, action) => {

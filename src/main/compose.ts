@@ -154,6 +154,15 @@ export function outgoing(draft: Draft, email: string, identity: Identity | undef
   return whole(draft, email, identity, paths, date, { to, cc, bcc, replyTo: parseRecipients(draft.replyTo ?? '') }, signature)
 }
 
+/** [mail] with its own From address in Bcc too (Settings, Composer, Always Bcc myself), once: not
+ *  when the address is already in To, Cc or Bcc, in whatever case it was typed. The phone does the
+ *  same with the same setting, which is shared. */
+export function withBccSelf(mail: OutgoingMail): OutgoingMail {
+  const self = mail.from.address.toLowerCase()
+  if ([...mail.to, ...mail.cc, ...mail.bcc].some((who) => who.address.toLowerCase() === self)) return mail
+  return { ...mail, bcc: [...mail.bcc, { name: '', address: mail.from.address }] }
+}
+
 /** What was typed into To, Cc or Bcc, as far as it's addresses yet: a draft is still being written. */
 function typedRecipients(text: string): Address[] {
   if (!text.trim()) return []

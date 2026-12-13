@@ -1,20 +1,22 @@
 import type {
   AccountConfig, AccountView, Address, BatchSettings, Detected, Draft, DraftEdit, DraftStart, HeaderDetails, Identity, ListQuery, MailAction, MessageDetails, MessageView, QuickAction,
-  NewAccount, Overview, ProfilePatch, Rsvp, SenderList, Server, Settings, ShareView, Signature, Subscription, SummarySettings, SwipeAction, ThreadRef, ThreadRow, UnsubscribeResult
+  NewAccount, NewSender, Overview, ProfilePatch, Rsvp, SenderList, Server, Settings, ShareView, Signature, Subscription, SummarySettings, SwipeAction, ThreadRef, ThreadRow, UnsubscribeResult
 } from '@shared/types'
-import { DRAFT_CHANGED, IMPORTANT, INLINE_PICTURES, QUICK_SLOTS, signatureFor } from '@shared/types'
+import { DRAFT_CHANGED, EVERYTHING_DAYS, IMPORTANT, INLINE_PICTURES, QUICK_SLOTS, signatureFor } from '@shared/types'
 import { editedSenders } from '@shared/keeper'
 import { cleanSidebar } from '@shared/sidebar'
 import { cleanSearches, withSearch } from '@shared/searches'
 import { cleanLater, DEFAULT_LATER } from '@shared/later'
 import { cleanAllChanges, isKeySet } from '@shared/keys'
+import { cleanNicknames } from '@shared/nicknames'
+import { cleanQuiet, DEFAULT_QUIET } from '@shared/quiet'
 import { MAX_RULES, type MailRule, type RuleApplied, type RuleEdit } from '@shared/rules'
 import { configFor, provider, providerFor, type Provider } from '@shared/providers'
 import { applied, binOf, endsSnooze, INBOX, labelsOf, reachesBins, takesAway, touched, type MailState } from './actions'
 import { sortMail } from './assistant'
 import { sniff } from './avatars'
 import { dayKey, holdOf, isTime, isVip, nextBatchAfter, nextSummaryAfter, type BatchRules } from './batches'
-import { draftCopy, escapeHtml, forwardSubject, outgoing, parseMailto, placePictures, quoteOf, replySubject, replyTargets, type SignedWith } from './compose'
+import { draftCopy, escapeHtml, withBccSelf, forwardSubject, outgoing, parseMailto, placePictures, quoteOf, replySubject, replyTargets, type SignedWith } from './compose'
 import { MAX_DRAFT_BYTES, type DraftFiles } from './draft-files'
 import { replyIcs } from './invite'
 import { pollDeviceCode, refreshTokens, SignInExpired, startDeviceCode, type DeviceCode, type Tokens } from './oauth'
@@ -29,8 +31,9 @@ import { describeSendFailure, NeverLeft, Unmade, type MailSender } from './sende
 import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, threadOf, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
-import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store } from './store'
+import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store, StoredMail } from './store'
 import { syncAccount, type Ruled } from './sync'
+import { heldAsNew, inInbox, namesSender, screening, wasSent } from './screener'
 import { Refused, type MailWriter, type Moved } from './writer'
 import { batchSettings, identity as checkedIdentity, profile, MOST_LISTED, summarySettings, texts } from './checks'
 import { LaptopShare } from './shared-place'
@@ -125,7 +128,13 @@ const DEFAULT_SETTINGS: Settings = {
   threadOrder: 'oldest',
   later: DEFAULT_LATER,
   faces: true,
-  hiddenFromAllInboxes: []
+  hiddenFromAllInboxes: [],
+  newSenders: false,
+  accepted: [],
+  bccSelf: false,
+  accountNicknames: {},
+  folderNicknames: {},
+  quietHours: DEFAULT_QUIET
 }
 
 const SWIPES: readonly SwipeAction[] = ['archive', 'trash', 'read', 'star', 'snooze', 'none']
@@ -297,6 +306,10 @@ function readSettings(stored: string | null): Settings {
     // A choice of sidebar entries saved before one of them existed gets it now, in its usual place.
     return {
       ...merged, sidebar: cleanSidebar(merged.sidebar), keys: isKeySet(merged.keys) ? merged.keys : 'edison', keyChanges: cleanAllChanges(merged.keyChanges),
+      accepted: cleanSenders(Array.isArray(merged.accepted) ? merged.accepted : []),
+      accountNicknames: cleanNicknames(merged.accountNicknames, true),
+      folderNicknames: cleanNicknames(merged.folderNicknames, false),
+      quietHours: cleanQuiet(merged.quietHours),
       identities: Object.fromEntries(Object.entries(merged.identities).map(filledIn))
     }
   } catch {
@@ -1193,6 +1206,7 @@ export class MailService {
         parse: this.deps.parse,
         receiver: receiverOf(config, own),
         ruling: (mail, remote, labels, holdFrom) => this.ruled(email, mail, remote, labels, holdFrom),
+        screens: (mail, labels, holdFrom, ruled) => this.screens(email, mail, labels, holdFrom, ruled),
         added: (mail, id, holdFrom, ruled) => {
           if (ruled) this.followRules(email, id, mail.arrived, ruled)
           if (mail.arrived <= holdFrom || binOf(mail.labels) > 0) return
@@ -1201,6 +1215,8 @@ export class MailService {
           // Back from Trash or Spam, or moved back by another app: a new UID, but not new mail.
           if (this.store.holdsElsewhere(email, id, mail)) return
           if (mail.from.address) senders.push(mail.from.address)
+          // Waiting in New senders: nothing is said of a sender until they're accepted.
+          if (mail.screened) return
           // Where the rules left it: filed away, or read, it isn't news.
           const left = ruled ? this.store.visibleState(id) : null
           if (ruled && (ruled.quiet || !left)) return
@@ -1247,6 +1263,8 @@ export class MailService {
       this.store.deleteMeta(`folders:${email}`)
       return
     }
+    // A reply found in this pass, or mail written to someone, lets what waits from them in.
+    this.rescreen()
     const unwanted = this.store.locate(blocked).map((row) => this.store.visibleState(row.id)).filter((s) => s !== null)
     if (unwanted.length > 0) this.change(email, unwanted, { kind: 'trash' }, this.nextGroup(), 0)
     if (senders.length > 0) this.deps.noticed?.(unique(senders.map((a) => a.toLowerCase())))
@@ -1682,6 +1700,25 @@ export class MailService {
     this.deps.changed()
   }
 
+  /** Remind me, on any thread: each comes back to the top of the inbox at [until], unread and with a
+   *  notice, unless someone else writes in it first, as the phone's Remind me does. Mail already in
+   *  it is never the answer: the reminder counts from its newest, or from now. */
+  remindThreads(targets: ThreadRef[], until: number): void {
+    const now = this.deps.now()
+    if (until <= now) throw new Error('Pick a time in the future.')
+    let set = 0
+    for (const ref of targets) {
+      const newest = this.store.thread(ref.account, ref.thread, now).reduce<MessageView | null>((a, m) => (a && a.date >= m.date ? a : m), null)
+      const message = newest && this.store.message(newest.id, now)
+      if (!message) continue
+      this.store.remind({ account: ref.account, thread: ref.thread, messageId: message.messageId }, Math.max(now, message.date), until)
+      set++
+    }
+    if (set === 0) throw new Error("That thread isn't here any more.")
+    this.sharing.changedHere()
+    this.deps.changed()
+  }
+
   unremind(targets: ThreadRef[]): void {
     targets.forEach((ref) => this.store.unremind(ref))
     this.sharing.changedHere()
@@ -1764,7 +1801,8 @@ export class MailService {
         unread: this.store.summaryUnread(now),
         latest: this.store.latestSummary(now)
       },
-      saved: Object.fromEntries((settings.sidebar.saved ?? []).map((search) => [search.id, this.store.searchUnread(search.text, now)]))
+      saved: Object.fromEntries((settings.sidebar.saved ?? []).map((search) => [search.id, this.store.searchUnread(search.text, now)])),
+      newSenders: settings.newSenders ? this.store.newSendersCount(now) : 0
     }
   }
 
@@ -2471,7 +2509,8 @@ export class MailService {
   private outgoingFrom(draft: Draft): ReturnType<typeof outgoing> {
     const from = (draft.from || draft.account).toLowerCase()
     if (!this.ownAddresses(draft.account).includes(from)) throw new Error('That address isn\'t on this account.')
-    return outgoing(draft, from, this.identity(draft.account), (file) => this.deps.files.path(draft.id, file), this.deps.now(), this.signedWith(draft))
+    const mail = outgoing(draft, from, this.identity(draft.account), (file) => this.deps.files.path(draft.id, file), this.deps.now(), this.signedWith(draft))
+    return this.settings().bccSelf && !draft.ical ? withBccSelf(mail) : mail
   }
 
   /** The one chosen for it, or the one its From address has. */
@@ -2712,6 +2751,53 @@ export class MailService {
   private saveSettings(settings: Settings): void {
     this.store.setMeta('settings', JSON.stringify(settings))
     this.sharing.changedHere()
+    // Accepted, blocked, let through, in the Summary, muted, an alias, or New senders switched: here
+    // or on the phone, what waits is looked at again.
+    if (screening(settings) !== this.lastScreening) this.rescreen()
+  }
+
+  /** The settings that decided who waited in New senders when it was last looked at. */
+  private lastScreening: string | null = null
+
+  /** Whether a message a sync is storing waits as from a new sender (`screener.ts`), with the labels
+   *  the mail rules leave it with. One that doesn't makes its sender known, unless they're blocked,
+   *  and a copy in Sent makes everyone it went to known, with New senders on or off, so that turned
+   *  on, it holds only people who are new from then on. A rule that lets it straight through or
+   *  holds it for the Summary has made it known. */
+  private screens(email: string, mail: StoredMail, labels: string[], holdFrom: number, ruled: Ruled | null): boolean {
+    const settings = this.settings()
+    const held = !mail.summary && ruled?.hold == null &&
+      heldAsNew({ from: mail.from.address, arrived: mail.arrived, inbox: inInbox(labels) }, holdFrom, this.ownAddresses(email), settings,
+        () => this.store.knowsSender(email, mail.from.address) || this.store.threadReached(email, mail.thread))
+    if (!held) {
+      const known = [...(binOf(labels) === 0 && !isVip(mail.from.address, settings.blocked) ? [mail.from.address] : [])]
+      if (wasSent(labels)) known.push(...mail.to.map((who) => who.address), ...mail.cc.map((who) => who.address))
+      this.store.noteKnown(email, known)
+    }
+    return held
+  }
+
+  /** What waits in New senders, looked at again: mail whose sender is known now comes into the inbox,
+   *  unannounced (it came before), and the sender is known from then on. One blocked meanwhile stays
+   *  out of the inbox: blocked wins. With New senders off, everything comes in. Answers how many came. */
+  rescreen(): number {
+    const settings = this.settings()
+    this.lastScreening = screening(settings)
+    const rows = this.store.screenedRows()
+    if (rows.length === 0) return 0
+    const blocked = (from: string): boolean => isVip(from, settings.blocked)
+    const free = rows.filter((m) => !settings.newSenders || (!blocked(m.from) && (namesSender(settings, m.from) ||
+      this.ownAddresses(m.account).includes(m.from.toLowerCase()) || this.store.knowsSender(m.account, m.from) || this.store.threadReached(m.account, m.thread))))
+    if (free.length === 0) return 0
+    this.store.unscreen(free.map((m) => m.id))
+    for (const m of free) if (m.bin === 0 && !blocked(m.from)) this.store.noteKnown(m.account, [m.from])
+    this.deps.changed()
+    return free.length
+  }
+
+  /** Who waits in New senders, each sender once on each account, newest first. */
+  newSenders(): NewSender[] {
+    return this.settings().newSenders ? this.store.newSenders(this.deps.now()) : []
   }
 
   /** Waiting mail moves to the next slot of the new timetable. Measuring from now, not from when it
@@ -2803,6 +2889,11 @@ export class MailService {
       threadOrder: patch.threadOrder === 'oldest' || patch.threadOrder === 'newest' ? patch.threadOrder : settings.threadOrder,
       faces: patch.faces ?? settings.faces,
       hiddenFromAllInboxes: patch.hiddenFromAllInboxes ? cleanSenders(patch.hiddenFromAllInboxes).filter((who) => !who.startsWith('@')) : settings.hiddenFromAllInboxes,
+      newSenders: patch.newSenders ?? settings.newSenders,
+      bccSelf: patch.bccSelf ?? settings.bccSelf,
+      accountNicknames: patch.accountNicknames ? cleanNicknames(patch.accountNicknames, true) : settings.accountNicknames,
+      folderNicknames: patch.folderNicknames ? cleanNicknames(patch.folderNicknames, false) : settings.folderNicknames,
+      quietHours: patch.quietHours ? cleanQuiet(patch.quietHours) : settings.quietHours,
       // Only the times named change, so two set one after the other both stay.
       later: patch.later ? cleanLater({ ...settings.later, ...patch.later }) : settings.later
     })
@@ -2826,7 +2917,7 @@ export class MailService {
     // A full list kept its first ones and let the newest go, so a sender blocked looked blocked and wasn't.
     const before = cleanSenders(list === 'vip' ? settings.batch.vip : list === 'summary' ? settings.summary.senders : settings[list])
     const after = cleanSenders(edited(before))
-    if (on && after.length > MOST_SENDERS && after.length > before.length) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
+    if (on && list !== 'accepted' && after.length > MOST_SENDERS && after.length > before.length) throw new Error(`${MOST_SENDERS} at most. Take one off first.`)
     if (list === 'vip') return this.saveBatch({ vip: edited(settings.batch.vip) })
     if (list === 'summary') return this.saveSummary({ senders: edited(settings.summary.senders) })
     this.saveSettings({ ...settings, [list]: cleanSenders(edited(settings[list])) })
@@ -2834,7 +2925,7 @@ export class MailService {
   }
 
   saveBackfill(days: number): void {
-    this.saveSettings({ ...this.settings(), backfillDays: clamp(days, 7, 3650) })
+    this.saveSettings({ ...this.settings(), backfillDays: clamp(days, 7, EVERYTHING_DAYS) })
     background(this.syncAll())
   }
 
@@ -2938,8 +3029,8 @@ export class MailService {
         } else if (key === 'summary') {
           next = { ...next, summary: cleanSummary({ ...next.summary, ...summarySettings(value) }) }
           retime = true
-        } else if (key === 'unsubscribed') {
-          next = { ...next, unsubscribed: cleanSenders(texts(value, MOST_LISTED, 320)) }
+        } else if (key === 'unsubscribed' || key === 'accepted') {
+          next = { ...next, [key]: cleanSenders(texts(value, MOST_LISTED, 320)) }
         } else if (key === 'identities') {
           if (!isObject(value)) continue
           const identities: Record<string, Identity> = {}

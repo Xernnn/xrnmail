@@ -3,6 +3,8 @@ import { QUICK_SLOTS } from '@shared/types'
 import { cleanSidebar } from '@shared/sidebar'
 import { DEFAULT_LATER, type LaterTimes } from '@shared/later'
 import { cleanAllChanges, isKeySet } from '@shared/keys'
+import { cleanNicknames } from '@shared/nicknames'
+import { cleanQuiet } from '@shared/quiet'
 
 /** What the page sends, checked before the main process takes it: every value from the page, and
  *  every shared setting from the other device, is a stranger's until it has been through here. */
@@ -105,7 +107,7 @@ export function profile(value: unknown): ProfilePatch {
   if (p['layout'] === 'panes' || p['layout'] === 'below' || p['layout'] === 'list') patch.layout = p['layout']
   if (p['afterRemove'] === 'next' || p['afterRemove'] === 'previous' || p['afterRemove'] === 'list') patch.afterRemove = p['afterRemove']
   if (p['previewLines'] !== undefined) patch.previewLines = number(p['previewLines'])
-  for (const key of ['attachmentCards', 'sidebarIcons', 'clock24', 'quickOn', 'swipes', 'notifyFocusedOnly', 'darkMail', 'quoteReplies', 'importanceMarks', 'faces', 'sound', 'quietElsewhere'] as const) {
+  for (const key of ['attachmentCards', 'sidebarIcons', 'clock24', 'quickOn', 'swipes', 'notifyFocusedOnly', 'darkMail', 'quoteReplies', 'importanceMarks', 'faces', 'sound', 'quietElsewhere', 'newSenders', 'bccSelf'] as const) {
     if (p[key] !== undefined) patch[key] = p[key] === true
   }
   if (isKeySet(p['keys'])) patch.keys = p['keys']
@@ -125,5 +127,8 @@ export function profile(value: unknown): ProfilePatch {
   }
   if (Array.isArray(p['imagesFrom'])) patch.imagesFrom = p['imagesFrom'].map((a) => text(a, 320))
   if (p['hiddenFromAllInboxes'] !== undefined) patch.hiddenFromAllInboxes = texts(p['hiddenFromAllInboxes'], 200, 320)
+  if (p['accountNicknames'] !== undefined) patch.accountNicknames = cleanNicknames(p['accountNicknames'], true)
+  if (p['folderNicknames'] !== undefined) patch.folderNicknames = cleanNicknames(p['folderNicknames'], false)
+  if (p['quietHours'] !== undefined) patch.quietHours = cleanQuiet(p['quietHours'])
   return patch
 }

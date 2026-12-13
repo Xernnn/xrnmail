@@ -361,6 +361,28 @@ describe('sharing with the phone', () => {
     expect(await onServer()).toEqual(before)
   })
 
+  it('nicknames, Always Bcc myself, New senders and who was accepted go both ways; quiet hours stay here', async () => {
+    const FOLDER = `${ME}\nReceipts`
+    await phoneWrites((doc) => ({
+      ...doc,
+      settings: {
+        ...(doc['settings'] as JsonObject), accountNicknames: { [ME]: 'Uni' }, folderNicknames: { [FOLDER]: 'Paid' },
+        bccSelf: true, newSenders: true, accepted: ['@shop.example']
+      }
+    }))
+    await service.syncAll()
+    expect(service.settings()).toMatchObject({
+      accountNicknames: { [ME]: 'Uni' }, folderNicknames: { [FOLDER]: 'Paid' }, bccSelf: true, newSenders: true, accepted: ['@shop.example']
+    })
+
+    service.saveProfile({ accountNicknames: { [ME]: 'Work' }, bccSelf: false, quietHours: { on: true, from: '22:00', to: '07:00', days: 'every' } })
+    service.editSenders('accepted', ['ann@example.org'], true)
+    await eventually(async () => expect(await settingsOn()).toMatchObject({
+      accountNicknames: { [ME]: 'Work' }, folderNicknames: { [FOLDER]: 'Paid' }, bccSelf: false, accepted: ['@shop.example', 'ann@example.org']
+    }))
+    expect(await settingsOn()).not.toHaveProperty('quietHours')
+  })
+
   it('keeps its own switch for going quiet, which the phone never sees', async () => {
     expect(service.settings().quietElsewhere).toBe(true)
     service.saveProfile({ quietElsewhere: false })

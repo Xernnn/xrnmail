@@ -117,7 +117,7 @@ describe('an older file', () => {
       ])
       const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
       expect([store.heldCount(1000), store.nextRelease(1000), store.spamCount(1000)]).toEqual([1, 5000, 0])
-      expect(store.labelCounts(1000)).toEqual([{ account: ME, label: 'Work', count: 1 }])
+      expect(store.labelCounts(1000)).toEqual([{ account: ME, label: 'Work', count: 1, unread: 1 }])
       expect(store.assistantCounts(1000)).toEqual({ packages: 0, travel: 0, money: 0, events: 0 })
       expect([store.unreadThreads(1000, 'm.account = ?', ME), store.unreadThreads(1000, 'm.focus = 0')]).toEqual([2, 0])
       expect([store.summaryHeld(1000), store.summaryUnread(1000), store.latestSummary(1000)]).toEqual([0, 0, null])

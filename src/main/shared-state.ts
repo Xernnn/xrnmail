@@ -21,7 +21,7 @@ export const SHARED_FIELDS = [
   'batch', 'summary', 'identities', 'signatures', 'signatureFor', 'templates', 'blocked', 'muted', 'unsubscribed',
   'imagesFrom', 'undoSeconds', 'undoActionSeconds', 'defaultReply', 'quoteReplies', 'darkMail', 'images', 'readAfter',
   'threadOrder', 'afterRemove', 'later', 'swipes', 'swipeLeft', 'swipeLeftLong', 'swipeRight', 'swipeRightLong',
-  'clock24', 'faces', 'hiddenFromAllInboxes', 'rules'
+  'clock24', 'faces', 'hiddenFromAllInboxes', 'rules', 'newSenders', 'accepted', 'bccSelf', 'accountNicknames', 'folderNicknames'
 ] as const
 export type SharedField = (typeof SHARED_FIELDS)[number]
 
@@ -29,7 +29,7 @@ export type SharedField = (typeof SHARED_FIELDS)[number]
 export const IDENTITY_FIELDS = ['name', 'aliases', 'color'] as const
 
 /** Fields of `settings` that are lists of addresses or @domains, merged as sets. */
-const ADDRESS_LISTS = new Set(['blocked', 'muted', 'unsubscribed', 'imagesFrom', 'hiddenFromAllInboxes'])
+const ADDRESS_LISTS = new Set(['blocked', 'muted', 'unsubscribed', 'imagesFrom', 'hiddenFromAllInboxes', 'accepted'])
 
 export const isObject = (value: Json | undefined): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -118,7 +118,12 @@ function mergeSettings(base: JsonObject | undefined, local: JsonObject | undefin
         if (madeUp && blankIdentity(er) && !blankIdentity(el)) return el
         return fields(eb, el, er, ['aliases'])
       })]
-      case 'signatureFor': return [key, entries(bb, ll, rr, pick)]
+      // Nicknames, by account or by account and folder: each entry on its own, so one named on each
+      // device keeps both.
+      case 'signatureFor':
+      case 'accountNicknames':
+      case 'folderNicknames':
+        return [key, entries(bb, ll, rr, pick)]
       case 'signatures': return [key, byKey(bb, ll, rr, 'id')]
       case 'templates': return [key, byKey(bb, ll, rr, 'name')]
       case 'rules': return [key, inOrder(bb, ll, rr, byKey(bb, ll, rr, 'id'), 'id')]

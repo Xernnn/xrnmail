@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
-  Address, AssistantSection, AttachmentInfo, Draft, DraftState, Facts, HeaderDetails, LabelCount, ListQuery, MailAction, MessageView, SenderWarning,
+  Address, AssistantSection, NewSender, AttachmentInfo, Draft, DraftState, Facts, HeaderDetails, LabelCount, ListQuery, MailAction, MessageView, SenderWarning,
   Subscription, ThreadRef, ThreadRow
 } from '@shared/types'
 import { authenticated } from '@shared/images'
@@ -55,6 +55,8 @@ export interface StoredMail {
   details?: HeaderDetails | null
   /** What the mail rules did with it that only this laptop knows of: `RULE_QUIET` and the rest. */
   byRule?: number
+  /** Held out of the inbox as from a new sender, until they're accepted (New senders). */
+  screened?: boolean
 }
 
 /** A rule said to announce nothing of it. */
@@ -364,6 +366,29 @@ export const MIGRATIONS = [
   CREATE TABLE mutes(
     account TEXT NOT NULL, thread TEXT NOT NULL, at INTEGER NOT NULL,
     PRIMARY KEY(account, thread));
+  `,
+  // New senders: new inbox mail from someone its account has never had to do with is held out of the
+  // inbox (`screened`) until they're accepted or blocked. Nothing changes on the server. Who each
+  // account knows is kept apart from the mail, so it outlasts the keeping window: everyone mail came
+  // from, outside Trash and Spam, and everyone written to from Sent, starting with what's here. The
+  // inbox's counts read `screened` too, so their index carries it.
+  `
+  ALTER TABLE messages ADD COLUMN screened INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE known_senders(account TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY(account, address)) WITHOUT ROWID;
+  INSERT OR IGNORE INTO known_senders SELECT account, lower(trim(from_address)) FROM messages WHERE bin = 0 AND trim(from_address) != '';
+  INSERT OR IGNORE INTO known_senders
+    SELECT m.account, lower(trim(json_extract(j.value, '$.address'))) FROM messages m, json_each(m.to_json) j
+    WHERE EXISTS (SELECT 1 FROM json_each(m.labels) l WHERE l.value = '\\Sent') AND trim(coalesce(json_extract(j.value, '$.address'), '')) != '';
+  INSERT OR IGNORE INTO known_senders
+    SELECT m.account, lower(trim(json_extract(j.value, '$.address'))) FROM messages m, json_each(m.cc_json) j
+    WHERE EXISTS (SELECT 1 FROM json_each(m.labels) l WHERE l.value = '\\Sent') AND trim(coalesce(json_extract(j.value, '$.address'), '')) != '';
+  DROP INDEX messages_visible;
+  CREATE INDEX messages_visible ON messages(release_at, account, labels, summary, screened, seen, thread) WHERE hidden = 0 AND bin = 0;
+  DROP INDEX messages_unread;
+  CREATE INDEX messages_unread ON messages(in_inbox, release_at, bin, focus, arrived, account, thread, summary, screened) WHERE seen = 0 AND hidden = 0;
+  CREATE INDEX messages_screened ON messages(account, from_address) WHERE screened = 1;
+  DROP INDEX messages_kind;
+  CREATE INDEX messages_kind ON messages(kind, release_at, bin, hidden, seen, account, thread, screened);
   `
 ]
 
@@ -425,6 +450,8 @@ export const foldForSearch = (text: string): string => text.replace(/[đĐ]/g, '
 /** Leaves out mail from before the window that was fetched for a search. Only the row id is read, so
  *  a count answered from an index still is. */
 const INSIDE = 'id NOT IN (SELECT id FROM outside)'
+/** SQL that leaves out mail of [accounts], a `?` for each; nothing with none. */
+const notInAccounts = (accounts: readonly string[]): string => (accounts.length > 0 ? ` AND account NOT IN (${accounts.map(() => '?').join(', ')})` : '')
 
 /** A thread a reminder has brought back to the inbox here, for a query over `messages`, and one of
  *  those not opened since. */
@@ -687,8 +714,8 @@ export class Store {
           `INSERT OR IGNORE INTO messages(account, box, uid, thread, gmail_id, message_id, subject, from_name, from_address,
              to_json, cc_json, reply_to, refs, unsubscribe, arrived, snippet, body_text, body_html, attachments,
              has_attachment, labels, in_inbox, bin, seen, flagged, hidden, truncated, files_cut, size, release_at,
-             summary, focus, kind, facts, warnings, details, by_rule)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+             summary, focus, kind, facts, warnings, details, by_rule, screened)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
         )
         .run(
           mail.account, mail.box, mail.uid, mail.thread, mail.gmailId, mail.messageId, mail.subject, mail.from.name, mail.from.address,
@@ -701,7 +728,7 @@ export class Store {
           mail.seen ? 1 : 0, mail.flagged ? 1 : 0, mail.labels.includes(DRAFT) ? 1 : 0,
           mail.truncated ? 1 : 0, mail.truncated ? 1 : 0, mail.size, mail.releaseAt, mail.summary ? 1 : 0,
           mail.focused ? 1 : 0, mail.facts?.type ?? '', mail.facts ? JSON.stringify(mail.facts) : '', JSON.stringify(mail.warnings),
-          mail.details ? JSON.stringify(mail.details) : '', mail.byRule ?? 0
+          mail.details ? JSON.stringify(mail.details) : '', mail.byRule ?? 0, mail.screened ? 1 : 0
         )
       if (Number(result.changes) === 0) return null
       this.db
@@ -755,6 +782,7 @@ export class Store {
         .run(account)
       this.db.prepare('DELETE FROM outside WHERE id IN (SELECT id FROM messages WHERE account = ?)').run(account)
       this.db.prepare('DELETE FROM messages WHERE account = ?').run(account)
+      this.db.prepare('DELETE FROM known_senders WHERE account = ?').run(account)
       this.db.prepare('DELETE FROM sync_state WHERE account = ?').run(account)
       this.db.prepare('DELETE FROM box_state WHERE account = ?').run(account)
       this.db.prepare('DELETE FROM pending WHERE account = ?').run(account)
@@ -909,7 +937,7 @@ export class Store {
     }
     if (query.kind === 'assistant') {
       const kinds = SECTIONS[query.section].map(() => '?').join(',')
-      return this.threadRows(`kind IN (${kinds})`, SECTIONS[query.section], now, limit)
+      return this.threadRows(`kind IN (${kinds}) AND screened = 0`, SECTIONS[query.section], now, limit)
     }
     if (query.kind === 'from') {
       // One sender's page: every thread they have mail in, wherever it is but Trash and Spam.
@@ -927,7 +955,7 @@ export class Store {
       case 'inbox': {
         // What a Summary brought is kept apart from the rest of the inbox, under Summary.
         const side = query.focus ? ` AND focus = ${query.focus === 'focused' ? 1 : 0}` : ''
-        return this.threadRows(by(`${inbox} AND summary = 0${side}`), params, now, limit, { outer: `NOT (s.until IS NOT NULL AND ${away})`, outerParams: [now] })
+        return this.threadRows(by(`${inbox} AND summary = 0 AND screened = 0${side}`), params, now, limit, { outer: `NOT (s.until IS NOT NULL AND ${away})`, outerParams: [now] })
       }
       case 'summary':
         // Each Summary together, the last to land first.
@@ -939,6 +967,9 @@ export class Store {
       case 'reminders':
         // Waiting to come back, the soonest first.
         return this.threadRows(by('(account, thread) IN (SELECT account, thread FROM reminders WHERE fired = 0)'), params, now, limit, { order: 'r.until ASC', outside: true })
+      case 'newSenders':
+        // Held as from someone new: in the inbox on the server, out of it here until they're accepted.
+        return this.threadRows(by('in_inbox = 1 AND screened = 1'), params, now, limit)
       case 'starred':
         return this.threadRows(by('flagged = 1'), params, now, limit)
       case 'pinned':
@@ -960,13 +991,13 @@ export class Store {
         // The open thread stays while it's read, in its place, until another is opened.
         const keep = query.keep ? [query.keep.account, query.keep.thread] : []
         const unread = query.keep ? '(seen = 0 OR (account = ? AND thread = ?))' : 'seen = 0'
-        const fresh = back ? `((in_inbox = 1 AND ${unread}) OR ${REMINDED_UNSEEN})` : `in_inbox = 1 AND ${unread}`
+        const fresh = back ? `((in_inbox = 1 AND screened = 0 AND ${unread}) OR ${REMINDED_UNSEEN})` : `in_inbox = 1 AND screened = 0 AND ${unread}`
         return this.threadRows(by(fresh), [...keep, ...params], now, limit, { outer: `NOT (s.until IS NOT NULL AND ${away})`, outerParams: [now] })
       }
       case 'attachments':
         return this.threadRows(by('has_attachment = 1'), params, now, limit)
       case 'today':
-        return this.threadRows(by('in_inbox = 1 AND arrived >= ?'), [new Date(now).setHours(0, 0, 0, 0), ...params], now, limit, { outer: `NOT (s.until IS NOT NULL AND ${away})`, outerParams: [now] })
+        return this.threadRows(by('in_inbox = 1 AND screened = 0 AND arrived >= ?'), [new Date(now).setHours(0, 0, 0, 0), ...params], now, limit, { outer: `NOT (s.until IS NOT NULL AND ${away})`, outerParams: [now] })
     }
   }
 
@@ -997,7 +1028,7 @@ export class Store {
   assistantCounts(now: number): Record<AssistantSection, number> {
     const rows = this.all(
       `SELECT kind, COUNT(DISTINCT account || thread) AS n FROM messages
-       WHERE release_at <= ? AND hidden = 0 AND bin = 0 AND seen = 0 AND kind > '' AND ${INSIDE} GROUP BY kind`,
+       WHERE release_at <= ? AND hidden = 0 AND bin = 0 AND seen = 0 AND kind > '' AND screened = 0 AND ${INSIDE} GROUP BY kind`,
       now
     )
     const count = (kind: string): number => Number(rows.find((r) => r['kind'] === kind)?.['n'] ?? 0)
@@ -1613,7 +1644,7 @@ export class Store {
     const row = this.one(
       `SELECT COUNT(*) AS n FROM (SELECT DISTINCT m.account, m.thread FROM messages m
          LEFT JOIN snoozes s ON s.account = m.account AND s.thread = m.thread
-         WHERE m.release_at <= ? AND m.hidden = 0 AND m.bin = 0 AND m.in_inbox = 1 AND m.seen = 0 AND m.summary = 0 AND m.${INSIDE}
+         WHERE m.release_at <= ? AND m.hidden = 0 AND m.bin = 0 AND m.in_inbox = 1 AND m.seen = 0 AND m.summary = 0 AND m.screened = 0 AND m.${INSIDE}
            AND NOT (s.until IS NOT NULL AND s.until > ? AND s.at >= m.arrived) AND ${where})`,
       now, now, ...params
     )
@@ -1662,14 +1693,82 @@ export class Store {
     ).map((r) => ({ account, thread: String(r['thread']) }))
   }
 
+  /** Whether [account] has had to do with [address]: mail from them reached it, or it wrote to them. */
+  knowsSender(account: string, address: string): boolean {
+    return this.one('SELECT 1 AS yes FROM known_senders WHERE account = ? AND address = ?', account, address.trim().toLowerCase()) !== undefined
+  }
+
+  /** [addresses] are known to [account] from now on: their mail is never held as from a new sender. */
+  noteKnown(account: string, addresses: string[]): void {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO known_senders(account, address) VALUES(?,?)')
+    for (const address of addresses) {
+      const who = address.trim().toLowerCase()
+      if (who.includes('@')) insert.run(account, who)
+    }
+  }
+
+  /** Whether the thread already has mail here that isn't held as new: a reply in it is no stranger's. */
+  threadReached(account: string, thread: string): boolean {
+    return this.one('SELECT 1 AS yes FROM messages WHERE account = ? AND thread = ? AND screened = 0 AND bin = 0 AND hidden = 0 LIMIT 1', account, thread) !== undefined
+  }
+
+  /** Every message held as from a new sender, to be looked at again. */
+  screenedRows(): { id: number; account: string; from: string; thread: string; bin: number }[] {
+    return this.all('SELECT id, account, from_address, thread, bin FROM messages WHERE screened = 1').map((r) => ({
+      id: Number(r['id']), account: String(r['account']), from: String(r['from_address']), thread: String(r['thread']), bin: Number(r['bin'])
+    }))
+  }
+
+  /** These come into the inbox: their sender is known now, or New senders was turned off. */
+  unscreen(ids: number[]): void {
+    const update = this.db.prepare('UPDATE messages SET screened = 0 WHERE id = ?')
+    this.inTransaction(() => ids.forEach((id) => update.run(id)))
+  }
+
+  /** Who waits in New senders, newest first: each sender on each account once, with their newest
+   *  message's subject and thread and how many of theirs wait. Only what its batch has let in, in
+   *  the inbox, outside Trash and Spam; [outside] are accounts left out (All Inboxes' own). */
+  newSenders(now: number, outside: readonly string[] = []): NewSender[] {
+    return this.all(
+      `SELECT account, lower(from_address) AS address, COUNT(*) AS n, MAX(arrived) AS latest,
+              (SELECT from_name FROM messages w WHERE w.id = MAX(m.id)) AS name
+       FROM messages m WHERE screened = 1 AND release_at <= ? AND hidden = 0 AND bin = 0 AND in_inbox = 1 AND ${INSIDE}${notInAccounts(outside)}
+       GROUP BY account, lower(from_address) ORDER BY latest DESC LIMIT 500`,
+      now, ...outside
+    ).map((r) => {
+      const newest = this.one(
+        `SELECT subject, thread, from_name FROM messages WHERE screened = 1 AND account = ? AND lower(from_address) = ? AND release_at <= ? AND hidden = 0 AND bin = 0
+         ORDER BY arrived DESC LIMIT 1`, String(r['account']), String(r['address']), now
+      )
+      return {
+        account: String(r['account']), address: String(r['address']), name: String(newest?.['from_name'] ?? r['name'] ?? ''),
+        subject: String(newest?.['subject'] ?? ''), thread: String(newest?.['thread'] ?? ''), latest: Number(r['latest']), count: Number(r['n'])
+      }
+    })
+  }
+
+  /** How many senders wait in New senders, each on each account once. */
+  newSendersCount(now: number): number {
+    return Number(this.one(
+      `SELECT COUNT(DISTINCT account || char(10) || lower(from_address)) AS n FROM messages
+       WHERE screened = 1 AND release_at <= ? AND hidden = 0 AND bin = 0 AND in_inbox = 1 AND ${INSIDE}`, now
+    )?.['n'] ?? 0)
+  }
+
+  /** The threads [address]'s held mail is in on [account], for Block to take to Trash. */
+  screenedThreads(account: string, address: string): string[] {
+    return this.all('SELECT DISTINCT thread FROM messages WHERE screened = 1 AND account = ? AND lower(from_address) = ? AND bin = 0', account, address.trim().toLowerCase())
+      .map((r) => String(r['thread']))
+  }
+
   /** Mail waiting for the next batch. What waits for the Summary is counted apart. */
   heldCount(now: number): number {
-    return Number(this.one('SELECT COUNT(*) AS n FROM messages WHERE release_at > ? AND hidden = 0 AND bin = 0 AND summary = 0', now)?.['n'] ?? 0)
+    return Number(this.one('SELECT COUNT(*) AS n FROM messages WHERE release_at > ? AND hidden = 0 AND bin = 0 AND summary = 0 AND screened = 0', now)?.['n'] ?? 0)
   }
 
   /** When the next batch brings something. */
   nextRelease(now: number): number | null {
-    const value = this.one('SELECT MIN(release_at) AS t FROM messages WHERE release_at > ? AND hidden = 0 AND bin = 0 AND summary = 0', now)?.['t']
+    const value = this.one('SELECT MIN(release_at) AS t FROM messages WHERE release_at > ? AND hidden = 0 AND bin = 0 AND summary = 0 AND screened = 0', now)?.['t']
     return value == null ? null : Number(value)
   }
 
@@ -1706,7 +1805,7 @@ export class Store {
    *  came with a Summary, and whether it's in Focused. */
   landedFrom(after: number, upto: number): { account: string; from: string; name: string; summary: boolean; focused: boolean; quiet: boolean }[] {
     return this.all(
-      'SELECT account, from_address, from_name, summary, focus, by_rule FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0',
+      'SELECT account, from_address, from_name, summary, focus, by_rule FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0 AND screened = 0',
       after, upto
     ).map((r) => ({
       account: String(r['account']), from: String(r['from_address']), name: String(r['from_name']), summary: Number(r['summary']) > 0, focused: Number(r['focus']) > 0,
@@ -1717,7 +1816,7 @@ export class Store {
   landedBetween(after: number, upto: number): number {
     return Number(
       this.one(
-        'SELECT COUNT(*) AS n FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0',
+        'SELECT COUNT(*) AS n FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0 AND screened = 0',
         after, upto
       )?.['n'] ?? 0
     )
@@ -1757,13 +1856,13 @@ export class Store {
    *  and reads every message for its labels. */
   labelCounts(now: number): LabelCount[] {
     const rows = this.all(
-      `SELECT m.account AS account, j.value AS label, COUNT(*) AS n
+      `SELECT m.account AS account, j.value AS label, COUNT(*) AS n, COUNT(DISTINCT CASE WHEN m.seen = 0 THEN m.thread END) AS unread
        FROM messages m INDEXED BY messages_visible, json_each(m.labels) j
        WHERE m.release_at <= ? AND m.hidden = 0 AND m.bin = 0 AND m.${INSIDE} AND j.value NOT LIKE '\\%' ESCAPE '|'
        GROUP BY m.account, j.value ORDER BY m.account, j.value`,
       now
     )
-    return rows.map((r) => ({ account: String(r['account']), label: String(r['label']), count: Number(r['n']) }))
+    return rows.map((r) => ({ account: String(r['account']), label: String(r['label']), count: Number(r['n']), unread: Number(r['unread']) }))
   }
 
   /** Rules are shared with the phone, each by a name every device knows it by (the shared

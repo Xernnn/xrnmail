@@ -244,7 +244,11 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .nav-item.drop { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .nav-item.on { background: var(--nav-on); color: var(--text); font-weight: 700; }
 .nav-item.on .nav-icon { color: var(--text); }
-.nav-count { flex: none; min-width: 22px; color: var(--nav-icon); font-size: 11.5px; font-weight: 600; text-align: center; }
+.nav-count { flex: none; min-width: 22px; color: var(--nav-icon); font-size: 11.5px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+/* The inboxes' figures, as the phone's drawer draws them: a pill in the accent's soft tint, and the
+   accent itself on the chosen row. Every other list keeps a plain grey figure. */
+.nav-count.pill { min-width: 24px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); }
+.nav-item.on .nav-count.pill { background: var(--primary); color: var(--on-primary); }
 .inbox-mark, .account-face { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 -1px; border-radius: 50%; color: #fff; }
 /* A photo keeps the account's colour as a ring, so the sidebar still says which is which. */
 .account-face.photo { overflow: hidden; box-shadow: 0 0 0 2px var(--ring); background: var(--surface-2) !important; }
@@ -447,6 +451,9 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .summary-head strong { color: var(--text); font-weight: 600; }
 .summary-head svg { flex: none; color: var(--accent); }
 .summary-head .link { font-size: 12px; font-weight: 600; }
+.new-sender-head { padding-top: 12px; border-top: 1px solid var(--line, transparent); }
+.new-sender-head .link { display: inline-flex; align-items: center; gap: 4px; }
+.new-sender-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link.danger { color: var(--danger); }
 .summary-notice { flex: none; display: flex; align-items: center; gap: 12px; margin: 8px 14px 4px; padding: 10px 14px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; }
 .summary-notice:hover { filter: brightness(0.98); }
@@ -626,6 +633,8 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .settings label input, .settings label select, .settings label textarea { color: var(--text); font-size: 14px; }
 .settings label.inline { display: flex; align-items: center; gap: 12px; color: var(--text); font-size: 14px; }
 .settings label.inline select { width: auto; min-width: 150px; padding-block: 6px; }
+.settings label.inline input[type="time"] { width: auto; padding-block: 6px; }
+.quiet-hours { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding-left: 29px; }
 .settings .when { display: flex; align-items: center; gap: 12px; color: var(--text); font-size: 14px; }
 .settings .when > span { min-width: 96px; }
 .settings .when select { width: auto; min-width: 120px; padding-block: 6px; }

@@ -1,0 +1,68 @@
+{
+  "about": "Three-way merges of the shared document's settings that both devices must answer alike: merge(base, local, remote) == merged. Kept the same in xrnmail tests/shared-merge-cases.json and xrnmail-android domain/src/test/resources/shared-merge-cases.json.",
+  "cases": [
+    {
+      "name": "an account nickname given on each device: both stand",
+      "base": {"settings": {"accountNicknames": {}}},
+      "local": {"settings": {"accountNicknames": {"alex@example.com": "Personal"}}},
+      "remote": {"settings": {"accountNicknames": {"sam@uni.example": "Uni"}}},
+      "merged": {"settings": {"accountNicknames": {"alex@example.com": "Personal", "sam@uni.example": "Uni"}}}
+    },
+    {
+      "name": "the same nickname changed on both: the merging side's",
+      "base": {"settings": {"accountNicknames": {"alex@example.com": "Home"}}},
+      "local": {"settings": {"accountNicknames": {"alex@example.com": "Personal"}}},
+      "remote": {"settings": {"accountNicknames": {"alex@example.com": "Me"}}},
+      "merged": {"settings": {"accountNicknames": {"alex@example.com": "Personal"}}}
+    },
+    {
+      "name": "a nickname taken away on one side and left alone on the other: gone",
+      "base": {"settings": {"accountNicknames": {"alex@example.com": "Home", "sam@uni.example": "Uni"}}},
+      "local": {"settings": {"accountNicknames": {"alex@example.com": "Home", "sam@uni.example": "Uni"}}},
+      "remote": {"settings": {"accountNicknames": {"sam@uni.example": "Uni"}}},
+      "merged": {"settings": {"accountNicknames": {"sam@uni.example": "Uni"}}}
+    },
+    {
+      "name": "a nickname taken away on one side and changed on the other: the change stands",
+      "base": {"settings": {"accountNicknames": {"alex@example.com": "Home"}}},
+      "local": {"settings": {"accountNicknames": {}}},
+      "remote": {"settings": {"accountNicknames": {"alex@example.com": "Personal"}}},
+      "merged": {"settings": {"accountNicknames": {"alex@example.com": "Personal"}}}
+    },
+    {
+      "name": "folder nicknames by account and real name merge one by one",
+      "base": {"settings": {"folderNicknames": {"alex@example.com\nReceipts/2026": "Bills", "alex@example.com\n\\Sent": "Out"}}},
+      "local": {"settings": {"folderNicknames": {"alex@example.com\nReceipts/2026": "Money", "alex@example.com\n\\Sent": "Out"}}},
+      "remote": {"settings": {"folderNicknames": {"alex@example.com\nReceipts/2026": "Bills", "sam@uni.example\nINBOX.Lectures": "Classes"}}},
+      "merged": {"settings": {"folderNicknames": {"alex@example.com\nReceipts/2026": "Money", "sam@uni.example\nINBOX.Lectures": "Classes"}}}
+    },
+    {
+      "name": "the first nickname on a device whose copy had none at all",
+      "base": {"settings": {}},
+      "local": {"settings": {"folderNicknames": {"alex@example.com\nTravel": "Trips"}}},
+      "remote": {"settings": {"accountNicknames": {"alex@example.com": "Personal"}}},
+      "merged": {"settings": {"folderNicknames": {"alex@example.com\nTravel": "Trips"}, "accountNicknames": {"alex@example.com": "Personal"}}}
+    },
+    {
+      "name": "Accepted merges as a set: one let in here, another taken out there",
+      "base": {"settings": {"accepted": ["news@shop.example", "@uni.example"]}},
+      "local": {"settings": {"accepted": ["news@shop.example", "@uni.example", "mai@example.org"]}},
+      "remote": {"settings": {"accepted": ["@uni.example"]}},
+      "merged": {"settings": {"accepted": ["@uni.example", "mai@example.org"]}}
+    },
+    {
+      "name": "Always Bcc myself turned on on the other device",
+      "base": {"settings": {"bccSelf": false, "newSenders": false}},
+      "local": {"settings": {"bccSelf": false, "newSenders": true}},
+      "remote": {"settings": {"bccSelf": true, "newSenders": false}},
+      "merged": {"settings": {"bccSelf": true, "newSenders": true}}
+    },
+    {
+      "name": "New senders switched both ways at once: the merging side's",
+      "base": {"settings": {"newSenders": false}},
+      "local": {"settings": {"newSenders": true}},
+      "remote": {"settings": {"newSenders": false, "bccSelf": true}},
+      "merged": {"settings": {"newSenders": true, "bccSelf": true}}
+    }
+  ]
+}

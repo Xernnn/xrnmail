@@ -21,7 +21,7 @@ adds to it or leaves out, is under [Where it differs](#where-it-differs-from-edi
 *In batches: the next delivery and what's waiting sit over the list, and Deliver now lets it in early.
 More pictures are under [Pictures](#pictures).*
 
-Version 1.6.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
+Version 1.7.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
 [imapflow](https://imapflow.com) for IMAP, nodemailer for SMTP and SQLite (`node:sqlite`) for the mail
 kept on the laptop.
 
@@ -61,7 +61,8 @@ kept on the laptop.
   catches up. Changed in both places, both are kept. See [docs/design.md](docs/design.md#drafts-on-the-server).
 - **Shared with the phone:** Settings, Phone signs in to xrnmail-sync on a home server, with the sync
   password or a device login made for the laptop. Settings both devices follow (batches, the Summary,
-  straight-through, blocked and muted senders, mail rules, signatures, templates, names and aliases, swipes and
+  straight-through, blocked and muted senders, mail rules, signatures, templates, names and aliases,
+  account and folder nicknames, New senders and who was accepted, Always Bcc myself, swipes and
   the rest), each thread's snooze, reminder and pin, and the day's Deliver now go both ways: while
   the window is up a change on the phone shows at once, and from the tray within three minutes.
   Mail itself never goes there. See [docs/design.md](docs/design.md#shared-with-the-phone).
@@ -140,6 +141,10 @@ kept on the laptop.
   it back now. Snoozing a thread from Archive, or one a search found under Older, puts it back in the
   inbox, to come back to. Archiving, deleting, moving or marking as spam a snoozed thread ends its
   snooze, and Undo brings the snooze back with the thread.
+- **Remind me:** on any thread, from its ⋮ or its row's right-click menu, with snooze's times: it
+  comes back to the top of the inbox at that time, unread and with a notice, unless someone else
+  writes in it first. Remove reminder takes it off. The same reminder as the phone's Remind me, and
+  shared with it.
 - **Remind if no reply:** beside Send, or on a message you sent from its ⋮, with snooze's times. If
   nobody else has written in the thread by then, it comes back to the top of the inbox, unread, with
   a bell on its row, and the notice says so; a reply from anyone else calls it off, and one of your
@@ -147,7 +152,20 @@ kept on the laptop.
   with Cancel reminder. It's xrnmail's own, as snoozes are, and shared with the phone: your mail
   service isn't told, and archiving a thread that's in the inbox only because of a reminder changes
   nothing there. Archiving or deleting the thread ends the reminder, and Undo brings it back.
-- **Clearing out:** one-click unsubscribe, and blocking a sender or a whole @domain.
+- **Clearing out:** one-click unsubscribe, and blocking a sender or a whole @domain: Block @domain is
+  in each address's menu in a message's details, beside Block sender (never for your own domain).
+- **New senders:** Settings, New Senders holds new inbox mail from anyone an account has never had
+  to do with out of the inbox, unannounced, under New Senders in the sidebar with how many wait.
+  Accept lets the sender in, with what waits from them; Block blocks them and sends it to Trash, with
+  Undo. Someone is known when mail from them reached the account, it wrote to them, a reply comes in a
+  thread already here, or the settings name them (accepted, straight through, the Summary, muted).
+  Nothing changes on the server: search, All Mail and labels still find held mail. Off to start
+  with, and shared with the phone, so the same senders wait on both.
+- **Nicknames:** right-click an account or a folder in the sidebar and Rename it, or set an account's
+  in Settings, Accounts. The nickname shows in the sidebar and the title over the list; the server's
+  name stays as it is. Shared with the phone.
+- **Always Bcc myself:** Settings, General, Sending: every message goes to its own From address in
+  Bcc too, unless that's already a recipient. Shared with the phone.
 - **Muted senders:** their mail arrives as usual and nothing announces it. From a message's menu, or
   Settings, Notifications.
 - **Mail rules:** Settings, Rules. A rule looks at From, To or Cc, the subject, the body, the List-Id
@@ -235,7 +253,9 @@ kept on the laptop.
   Sound adds a soft two-note chime to each notice (off to start with), which keeps quiet while the
   desktop's notifications are silenced (Omarchy's, mako, dunst or SwayNC). Shared with the phone,
   new mail makes no sound here while you're on the phone and not at the laptop, and the other way
-  round (Settings, Notifications, Quiet while on the other device). With Focused and Other,
+  round (Settings, Notifications, Quiet while on the other device). Quiet hours (Settings,
+  Notifications) make notices come without a sound in the hours chosen, every day or on weekday
+  nights; they're this laptop's own, not the phone's. With Focused and Other,
   mail in Other can arrive unannounced (Settings, Notifications). A thread back from a snooze or a
   reminder is named on its notice as a new message is. Since 1.2.1 one is told of only while it
   waits in the inbox, not after a reply brought it back early, not on an account whose
@@ -417,7 +437,10 @@ over the list, Snoozed, Reminders and Attachments in the sidebar, search without
 warnings, xrnhub, and the one-thing-at-a-time layout. An account can be kept out of All Inboxes
 (Settings › Accounts): it still syncs and keeps its own inbox, folders and count, but All Inboxes,
 Unread, Today and the unread figures leave it out, on the phone too. Each account's notifications
-are switched in the same place.
+are switched in the same place. From the phone app: New senders, nicknames for accounts and
+folders, Always Bcc myself, quiet hours, and Remind me on any thread, not only after a message you
+sent. The sidebar's labels and folders show how many threads in each are unread, and the inboxes'
+figures are pills, as in the phone's drawer.
 
 Not here, though Edison has them:
 
@@ -443,6 +466,11 @@ Done differently:
   is always a window.
 - A thread's own window stays open when the thread is archived or deleted, showing it where it went
   with Undo still there, and closes when it's marked unread or gone for good.
+- Block Domain is Block @domain in an address's menu in the details here, beside Block sender, and
+  never offered for a domain one of your own addresses is at.
+- New senders is closest to the screener other mail apps have: held mail stays in your service's
+  inbox, and only xrnmail, here and on the phone, keeps it apart. Accepting or blocking is per sender,
+  with Accept all over the list.
 - Muted senders are a list of addresses or @domains typed in or added from a message, as blocked
   senders are; Edison picks them from contacts.
 - How the Summary and batches sit together is xrnmail's, since Edison has no batches. A sender in the
@@ -514,7 +542,8 @@ Done differently:
   macOS. The phone has an app of its own, xrnmail-android, which isn't public yet.
 - The Assistant reads machine-readable facts first, then strict patterns in English and Vietnamese. It
   will miss things: a wrong entry is worse than a missing one.
-- Older mail (past the 90 days, or up to three years, that Settings keep) is found only by searching:
+- Older mail (past the 90 days, or up to three years, that Settings keep, unless they keep
+  Everything) is found only by searching:
   it isn't listed, and doesn't count, anywhere else but Pinned and Recently Seen once it's been opened.
 - A scheduled message goes out when the app is running at or after its time. Closing the window keeps
   it running; Quit doesn't, though anything only waiting out Undo goes before it closes.

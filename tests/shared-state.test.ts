@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { chosen, keepUnknown, merge, type Json, type JsonObject } from '@main/shared-state'
+import { chosen, keepUnknown, merge, same, type Json, type JsonObject } from '@main/shared-state'
 
 /** Three-way merges of the document shared with the phone (docs/design.md, "Shared with the phone"),
  *  the same cases the phone's own merge is held to, so the two settle on the same copy. */
@@ -241,5 +242,16 @@ describe('merging the mail rules', () => {
     const shared = json(`{"rules": [${r('a', 'A', ', "colour": "red"')}, ${r('gone', 'G', ', "x": 1')}]}`)
     const mine = json(`{"rules": [${r('a', 'A2')}, ${r('new')}]}`)
     expect(keepUnknown(mine, shared)).toEqual(json(`{"rules": [${r('a', 'A2', ', "colour": "red"')}, ${r('new')}]}`))
+  })
+})
+
+describe('the cases both devices answer alike', () => {
+  // The same file is in xrnmail-android's domain tests, so the phone's merge is held to these too.
+  const { cases } = JSON.parse(readFileSync(new URL('./shared-merge-cases.json', import.meta.url), 'utf8')) as {
+    cases: { name: string; base: JsonObject; local: JsonObject; remote: JsonObject; merged: JsonObject }[]
+  }
+
+  it.each(cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
+    expect(same(merge(c.base, c.local, c.remote), c.merged)).toBe(true)
   })
 })

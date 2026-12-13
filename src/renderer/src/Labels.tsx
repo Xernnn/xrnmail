@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { NICKNAME_MOST } from '@shared/nicknames'
 import type { SavedSearch } from '@shared/sidebar'
 import type { AccountView } from '@shared/types'
 import { problem } from './format'
@@ -53,6 +54,40 @@ export function NewFolderDialog(props: { accounts: AccountView[]; account: strin
         <div className="confirm-end">
           <button type="button" className="quiet" onClick={() => props.done(null)}>Cancel</button>
           <button type="submit" className="primary" disabled={making || !name.trim()}>{making ? 'Making it…' : 'Create New'}</button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+/** An account or a folder whose nickname is being changed: [key] names it as the settings keep it. */
+export interface Renaming {
+  key: string
+  account: boolean
+  /** Its real name: the account's address, or the folder's path. */
+  real: string
+  nickname: string
+}
+
+/** A nickname for an account or a folder, shown in its place here and on the phone. The real name
+ *  stays under it, and blank, or Reset name, shows the real one again. */
+export function RenameDialog(props: { real: string; nickname: string; done(nickname: string | null): void }): ReactNode {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [name, setName] = useState(props.nickname)
+  useEffect(() => dialog.current?.showModal(), [])
+  return (
+    <dialog ref={dialog} className="confirm new-folder" aria-label="Rename" onCancel={(e) => { e.preventDefault(); props.done(null) }}>
+      <form onSubmit={(e) => { e.preventDefault(); props.done(name) }}>
+        <h2>Rename</h2>
+        <label>
+          <span className="muted">{props.real}</span>
+          <input autoFocus aria-label="Nickname" value={name} maxLength={NICKNAME_MOST} placeholder={props.real} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="confirm-end">
+          {props.nickname && <button type="button" className="quiet" onClick={() => props.done('')}>Reset name</button>}
+          <span className="grow" />
+          <button type="button" className="quiet" onClick={() => props.done(null)}>Cancel</button>
+          <button type="submit" className="primary">Save</button>
         </div>
       </form>
     </dialog>
