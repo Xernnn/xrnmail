@@ -100,7 +100,9 @@ away.
     from before the window is fetched first, as for any action, and is ordinary mail from then on
     (`keepOutside`): the keeping step leaves a snoozed thread whatever its age.
 - A reminder is kept the same way (`reminders`), shared and not on the server: a thread comes back
-  at `until` if nobody but you has written in it since `at`, when the message was sent. One set as a message goes knows only that
+  at `until` if nobody but you has written in it since `at`, when the message was sent. Remind me, on
+  any thread (`remindThreads`), is the same reminder with `at` the newest mail in the thread, or now
+  if that's later, so mail already there is never an answer; it's the phone's Remind me. One set as a message goes knows only that
   message's Message-ID until its copy in Sent is here, and then its thread. Each tick puts them
   right: one whose thread has mail from someone else since goes, and one whose time has come is
   marked `fired` and told of as a woken snooze is. A fired one puts its thread in the inbox's list,
@@ -779,10 +781,25 @@ A list is read with the same few queries however long it is (`threadRows`): one 
 order, and one for who's in all of them and what they have attached (`whoAndWhat`), never one per
 row. It's read again on every change, 200 rows at first and 200 more as it's scrolled.
 
+### New senders
+
+With `newSenders` on, new inbox mail from someone an account has never had to do with is stored with
+`screened = 1` and left out of the inbox, Unread, Today, the counts, the Assistant and the notices;
+it's listed under New Senders (`ListQuery` `newSenders`), and found by search, All Mail, Archive and
+labels as any mail is. The rule is the phone's (`domain/Screener.kt`), in `screener.ts`: blocked
+wins; a muted thread is known; a sender the settings name (accepted, straight through, the Summary,
+muted) is known; so is one the account has had to do with, kept in `known_senders` (mail from them
+reached it outside Trash and Spam, or it wrote to them in To or Cc of its Sent), and a reply in a
+thread with mail here that isn't held. Nothing from before the account was first read is held.
+`rescreen` looks again at what waits whenever one of those settings changes, here or from the phone,
+and after each pass through the mail: what's known now comes in unannounced. Migration 15 adds the
+column and the table, fills `known_senders` from the mail already kept, and adds `screened` to the
+indexes the counts read, so they're still answered from indexes alone.
+
 ### Read by xrn-search
 
 `xrn-search`, the laptop helper of xrnhub's search, reads this file too: on this laptop, read-only, and
-also while xrnmail is closed. It knows `user_version` **11, 12, 13, 14** and, at any other, finds no mail. It
+also while xrnmail is closed. It knows `user_version` **11, 12, 13, 14, 15** and, at any other, finds no mail. It
 reads these columns and no more:
 
 | Table | Columns |
@@ -835,14 +852,25 @@ merged it (the base). Its outline, schema 1:
   `undoSeconds`, `undoActionSeconds`, `defaultReply`, `quoteReplies`, `darkMail`, `images`,
   `readAfter`, `threadOrder`, `afterRemove`, `later`, `swipes`, `swipeLeft`, `swipeLeftLong`,
   `swipeRight`, `swipeRightLong`, `clock24`, `faces`, `hiddenFromAllInboxes` (the accounts, by
-  address, kept out of All Inboxes, merged as a set) and `rules`, the mail rules in their order.
+  address, kept out of All Inboxes, merged as a set), `newSenders` (the switch), `accepted` (senders
+  let in from New senders, addresses or @domains, merged as a set), `bccSelf` (Always Bcc myself),
+  `accountNicknames` (account address, lower-cased, to its nickname), `folderNicknames` (account,
+  lower-cased, a newline, and the folder's real name as the store keeps it, to its nickname; the
+  special ones are `\Inbox`, `\Draft`, `\Sent`, `\All`, `\Archive`, `\Spam` and `\Trash`) and
+  `rules`, the mail rules in their order. The two nickname maps merge entry by entry, as
+  `signatureFor` does: an entry changed on one side takes that side's; changed on both, the merging
+  side's; taken out on one side and untouched on the other, it goes. A nickname stays when its
+  account is removed from one device, since the other may still have the account. The cases both
+  devices must answer alike are `tests/shared-merge-cases.json` here and the same file in the
+  phone's `domain/src/test/resources/`.
   A rule there is `{"id", "name", "account", "on", "match", "conditions", "actions"}` as
   `shared/rules.ts` names them; its `id` is 32 hex digits made at random by the device that made
   it (the laptop keeps it as the rule's `uid`, beside its own number). A rule with a condition or an
   action a device doesn't know (one a newer version made) is kept as it came, isn't run there,
   and goes back unchanged; the laptop doesn't list it. Everything else is the device's own:
   the theme, the layout and list, the sidebar, keys, quick actions, notices (an identity's
-  `notify`, switched on the account's own part of Settings, `sound` and `quietElsewhere`), the backfill window, the xrnhub link, starting at login, and the old
+  `notify`, switched on the account's own part of Settings, `sound`, `quietElsewhere` and
+  `quietHours`), the backfill window, the xrnhub link, starting at login, and the old
   `focused` lists. A field a device doesn't know is kept as it came, so an older one never
   drops what a newer one wrote.
 - **`threads`** is keyed by account address and thread, a newline between: Gmail's own thread id
@@ -918,6 +946,13 @@ sync that found the mail don't wait for the answer, only the notice does. A Summ
 back from its snooze or reminder, were asked for at their time and never go quiet. The switch,
 "Quiet while on the other device" in Notifications, is each device's own (`quietElsewhere`), and off
 means nothing is said or asked. A 401 or a 403 stops this with the rest of sharing.
+
+Quiet hours (`quietHours`: `on`, `from` and `to` as `HH:MM`, `days` `every` or `weekdays`) are by
+the wall clock (`shared/quiet.ts`, the phone's `QuietHours.covers`): a night belongs to the day it
+starts on, a `to` at or before `from` ends the next day, and the same time for both is the whole
+day. Inside them a notice is shown low and without the chime, as while on the phone, without asking
+the phone; a thread back from its snooze or reminder still rings. They're each device's own, as the
+rest of the notices are.
 
 The laptop is in use while it isn't locked and was touched within the last minute (`in-use.ts`).
 Electron's `powerMonitor` can't say so on every Linux desktop: on Wayland it knows GNOME's and an older
