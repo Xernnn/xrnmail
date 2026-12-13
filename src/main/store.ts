@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -11,7 +12,7 @@ import { binOf, DRAFT, INBOX, type MailState } from './actions'
 import type { Hold } from './batches'
 import type { Unsubscribe } from './parse'
 import type { RuleMail } from './rules'
-import { cleanRule, type MailRule, type RuleEdit } from '@shared/rules'
+import { cleanRule, RULE_UID, type MailRule, type RuleEdit } from '@shared/rules'
 
 /**
  * Everything on this laptop: one SQLite file. A message waiting for its batch is in here, but no
@@ -1765,26 +1766,103 @@ export class Store {
     return rows.map((r) => ({ account: String(r['account']), label: String(r['label']), count: Number(r['n']) }))
   }
 
-  /** The rules in their order. One the profile has that can't be read is left out. */
+  /** Rules are shared with the phone, each by a name every device knows it by (the shared
+   *  document's `id`), made at random where the rule is made. One kept before they were shared gets
+   *  its name the first time it's read; this laptop's own number stays as it was. Not a step of
+   *  `MIGRATIONS`, whose count xrn-search reads. */
+  private nameRules(): void {
+    this.db.exec("UPDATE rules SET data = json_set(data, '$.uid', lower(hex(randomblob(16)))) WHERE json_valid(data) AND json_type(data, '$.uid') IS NULL")
+  }
+
+  /** The rules in their order. One that can't be read is left out: one the phone shared from a
+   *  newer version, with a condition or an action this one doesn't know, is kept (`sharedRules`) but
+   *  neither run nor listed. */
   rules(): MailRule[] {
+    this.nameRules()
     return this.all('SELECT id, data FROM rules ORDER BY place, id').flatMap((r) => {
       try {
-        return [{ ...cleanRule(JSON.parse(String(r['data']))), id: Number(r['id']) }]
+        const data = JSON.parse(String(r['data'])) as Record<string, unknown>
+        const { uid, ...rule } = cleanRule(data)
+        if (typeof uid !== 'string') return []
+        return [{ ...rule, uid, id: Number(r['id']) }]
       } catch {
         return []
       }
     })
   }
 
-  /** A new rule goes last. Returns its id; null when the one to change is gone. */
-  saveRule(rule: RuleEdit): number | null {
-    const { id, ...data } = rule
-    if (id === undefined) {
-      const place = Number(this.one('SELECT COALESCE(MAX(place), 0) + 1 AS p FROM rules')?.['p'] ?? 1)
-      return Number(this.db.prepare('INSERT INTO rules(place, data) VALUES(?,?)').run(place, JSON.stringify(data)).lastInsertRowid)
+  /** Every rule as the shared document holds it, in order: its `uid` as `id`, and the rest as it was
+   *  kept, a newer version's too, so what came from the phone goes back as it came. */
+  sharedRules(): Record<string, unknown>[] {
+    this.nameRules()
+    return this.all('SELECT data FROM rules ORDER BY place, id').flatMap((r) => {
+      try {
+        const data = JSON.parse(String(r['data'])) as unknown
+        if (typeof data !== 'object' || data === null || Array.isArray(data)) return []
+        const { uid, ...rest } = data as Record<string, unknown>
+        return typeof uid === 'string' ? [{ id: uid, ...rest }] : []
+      } catch {
+        return []
+      }
+    })
+  }
+
+  /** The rules made to match the shared document's [rules], in its order: each found by its `id`
+   *  keeps this laptop's number, a new one is added, and one the list hasn't got goes. Each is kept
+   *  as it came, whether or not this version can run it. */
+  replaceRules(rules: unknown[]): void {
+    this.nameRules()
+    const rows = new Map<string, number>()
+    for (const r of this.all('SELECT id, data FROM rules')) {
+      try {
+        const uid = (JSON.parse(String(r['data'])) as Record<string, unknown>)['uid']
+        if (typeof uid === 'string' && !rows.has(uid)) rows.set(uid, Number(r['id']))
+      } catch {
+        // Unreadable: it goes, as the shared list can't name it.
+      }
     }
-    const changed = this.db.prepare('UPDATE rules SET data = ? WHERE id = ?').run(JSON.stringify(data), id)
-    return Number(changed.changes) > 0 ? id : null
+    this.inTransaction(() => {
+      const kept = new Set<number>()
+      const seen = new Set<string>()
+      let place = 0
+      for (const raw of rules) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+        const { id: uid, ...rest } = raw as Record<string, unknown>
+        if (typeof uid !== 'string' || !RULE_UID.test(uid) || seen.has(uid)) continue
+        seen.add(uid)
+        const data = JSON.stringify({ ...rest, uid })
+        place++
+        const row = rows.get(uid)
+        if (row !== undefined) {
+          this.db.prepare('UPDATE rules SET data = ?, place = ? WHERE id = ?').run(data, place, row)
+          kept.add(row)
+        } else kept.add(Number(this.db.prepare('INSERT INTO rules(place, data) VALUES(?,?)').run(place, data).lastInsertRowid))
+      }
+      for (const r of this.all('SELECT id FROM rules')) if (!kept.has(Number(r['id']))) this.db.prepare('DELETE FROM rules WHERE id = ?').run(Number(r['id']))
+    })
+  }
+
+  /** A new rule goes last, with a shared name of its own, even one copied from another. One changed
+   *  keeps its shared name, and whatever a newer version kept in it that this one doesn't know.
+   *  Returns its id and shared name; null when the one to change is gone. */
+  saveRule(rule: RuleEdit): { id: number; uid: string } | null {
+    const { id, uid: _, ...data } = rule
+    if (id === undefined) {
+      const uid = randomUUID().replaceAll('-', '')
+      const place = Number(this.one('SELECT COALESCE(MAX(place), 0) + 1 AS p FROM rules')?.['p'] ?? 1)
+      return { id: Number(this.db.prepare('INSERT INTO rules(place, data) VALUES(?,?)').run(place, JSON.stringify({ ...data, uid })).lastInsertRowid), uid }
+    }
+    const row = this.one('SELECT data FROM rules WHERE id = ?', id)
+    if (!row) return null
+    let old: Record<string, unknown> = {}
+    try {
+      old = JSON.parse(String(row['data'])) as Record<string, unknown>
+    } catch {
+      // Unreadable before: what's saved now is all there is.
+    }
+    const uid = typeof old['uid'] === 'string' ? old['uid'] : randomUUID().replaceAll('-', '')
+    this.db.prepare('UPDATE rules SET data = ? WHERE id = ?').run(JSON.stringify({ ...old, ...data, uid }), id)
+    return { id, uid }
   }
 
   deleteRule(id: number): void {

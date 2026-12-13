@@ -518,6 +518,11 @@ export class MailService {
         accounts: () => this.emails(),
         colorOf: (email) => this.identity(email).color,
         takeSettings: (part) => this.takeShared(part),
+        rules: () => deps.store.sharedRules() as JsonObject[],
+        takeRules: (rules) => {
+          deps.store.replaceRules(rules)
+          this.rulesChanged(false)
+        },
         store: deps.store,
         now: () => this.deps.now(),
         changed: () => this.deps.changed()
@@ -1306,23 +1311,27 @@ export class MailService {
     if (!old && rules.length >= MAX_RULES) throw new Error(`${MAX_RULES} rules at most.`)
     if (edit.account && !this.emails().includes(edit.account) && edit.account !== old?.account) throw new Error('That account is gone.')
     const name = edit.name || old?.name || `Rule ${rules.length + 1}`
-    const id = this.store.saveRule({ ...edit, name })
-    if (id === null) throw new Error('That rule is gone.')
-    this.rulesOn = null
-    this.deps.changed()
-    return { ...edit, name, id }
+    const kept = this.store.saveRule({ ...edit, name })
+    if (kept === null) throw new Error('That rule is gone.')
+    this.rulesChanged()
+    return { ...edit, name, ...kept }
   }
 
   deleteRule(id: number): void {
     this.store.deleteRule(id)
-    this.rulesOn = null
-    this.deps.changed()
+    this.rulesChanged()
   }
 
   /** A rule to [to] in the order, counting from 0. */
   moveRule(id: number, to: number): void {
     this.store.moveRule(id, to)
+    this.rulesChanged()
+  }
+
+  /** The rules changed, here or on the phone: read again before the next message, and shared. */
+  private rulesChanged(here = true): void {
     this.rulesOn = null
+    if (here) this.sharing.changedHere()
     this.deps.changed()
   }
 

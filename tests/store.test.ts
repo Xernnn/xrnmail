@@ -213,6 +213,48 @@ describe('an older file', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('from before shared rules gives each rule a name of its own to share it by, and keeps its number', () => {
+    const dir = folder()
+    const path = join(dir, 'mail.sqlite')
+    const old = new DatabaseSync(path)
+    MIGRATIONS.forEach((sql) => old.exec(sql))
+    old.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
+    const rule = { name: 'Receipts', account: '', on: true, match: 'all', conditions: [{ field: 'subject', op: 'contains', value: 'receipt' }], actions: [{ kind: 'archive' }] }
+    old.prepare('INSERT INTO rules(id, place, data) VALUES(?, ?, ?)').run(7, 1, JSON.stringify(rule))
+    old.prepare('INSERT INTO rules(id, place, data) VALUES(?, ?, ?)').run(8, 2, JSON.stringify({ ...rule, name: 'Other' }))
+    old.close()
+    let store = new Store(path)
+    const [first, second] = store.rules()
+    expect(first).toMatchObject({ id: 7, name: 'Receipts' })
+    expect(first?.uid).toMatch(/^[0-9a-f]{32}$/)
+    expect(second?.uid).toMatch(/^[0-9a-f]{32}$/)
+    expect(second?.uid).not.toBe(first?.uid)
+    expect(store.sharedRules()).toEqual([{ id: first?.uid, ...rule }, { id: second?.uid, ...rule, name: 'Other' }])
+    store.close()
+    store = new Store(path)
+    expect(store.rules().map((r) => r.uid)).toEqual([first?.uid, second?.uid])
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('takes the shared rules as they come: by name, in their order, a newer kind kept and not run', () => {
+    const store = new Store(':memory:')
+    const rule = { name: 'A', account: '', on: true, match: 'all' as const, conditions: [{ field: 'subject' as const, op: 'contains' as const, value: 'x' }], actions: [{ kind: 'archive' as const }] }
+    const a = store.saveRule(rule)
+    const b = store.saveRule({ ...rule, name: 'B' })
+    // The page saving a copy of a rule gets a new name for it, not the one it was copied from.
+    expect(store.saveRule({ ...rule, uid: a?.uid })?.uid).not.toBe(a?.uid)
+    const newer = { id: 'p1', ...rule, name: 'Newer', actions: [{ kind: 'forward', to: 'kim@example.org' }], colour: 'red' }
+    store.replaceRules([{ id: b?.uid, ...rule, name: 'B2' }, newer, { id: a?.uid, ...rule }, { id: a?.uid, ...rule, name: 'twice' }, { name: 'no id' }])
+    expect(store.rules().map((r) => [r.id, r.name])).toEqual([[b?.id, 'B2'], [a?.id, 'A']])
+    expect(store.sharedRules()).toEqual([{ id: b?.uid, ...rule, name: 'B2' }, newer, { id: a?.uid, ...rule }])
+    // Changed here, a rule keeps what a newer version kept in it.
+    store.replaceRules([{ id: a?.uid, ...rule, colour: 'red' }])
+    store.saveRule({ ...rule, id: a?.id, name: 'A2' })
+    expect(store.sharedRules()).toEqual([{ id: a?.uid, ...rule, name: 'A2', colour: 'red' }])
+    store.close()
+  })
+
   it('from before the Summary keeps its waiting mail waiting for the batch, and its inbox as it was', () => {
     const dir = folder()
     const path = join(dir, 'mail.sqlite')

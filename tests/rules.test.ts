@@ -16,7 +16,7 @@ const holds = (field: RuleCondition['field'], op: RuleCondition['op'], value: st
   conditionHolds({ field, op, value }, mail)
 
 const rule = (over: Partial<MailRule> = {}): MailRule => ({
-  id: 1, name: 'R', account: '', on: true, match: 'all',
+  id: 1, uid: 'r1', name: 'R', account: '', on: true, match: 'all',
   conditions: [{ field: 'from', op: 'contains', value: 'shop.example' }],
   actions: [{ kind: 'archive' }],
   ...over

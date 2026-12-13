@@ -368,6 +368,72 @@ describe('sharing with the phone', () => {
     expect(service.settings().quietElsewhere).toBe(false)
     expect(await settingsOn()).not.toHaveProperty('quietElsewhere')
   })
+
+  describe('mail rules', () => {
+    const PHONE_RULE = 'a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5'
+    /** A rule as the phone writes one. */
+    const phoneRule = (over: JsonObject = {}): JsonObject => ({
+      id: PHONE_RULE, name: 'Receipts', account: '', on: true, match: 'all',
+      conditions: [{ field: 'subject', op: 'contains', value: 'receipt' }], actions: [{ kind: 'archive' }], ...over
+    })
+    const rulesOn = async (): Promise<JsonObject[]> => ((await settingsOn())['rules'] as JsonObject[] | undefined) ?? []
+    const phoneSets = (rules: JsonObject[]): Promise<void> => phoneWrites((doc) => ({ ...doc, settings: { ...(doc['settings'] as JsonObject), rules } }))
+
+    // Rules were this laptop's own: one made on the phone never ran here, and the laptop's never
+    // reached the phone.
+    it('made on the phone run here on new mail, and one made here reaches the phone by its own id', async () => {
+      await phoneSets([phoneRule()])
+      await service.syncAll()
+      expect(service.mailRules().map((r) => [r.uid, r.name])).toEqual([[PHONE_RULE, 'Receipts']])
+      gmail.add(rawMail({ subject: 'Your receipt' }), { arrived: new Date(clock + 1000) })
+      clock += 60_000
+      await service.syncAll()
+      await service.tick()
+      await eventually(() => expect(gmail.mails.find((m) => m.raw.toString().includes('Subject: Your receipt'))?.labels).not.toContain('\\Inbox'))
+
+      const made = service.saveRule({ name: 'Bills', account: '', on: true, match: 'any', conditions: [{ field: 'from', op: 'ends', value: '@bank.example' }], actions: [{ kind: 'read' }] })
+      expect(made.uid).toMatch(/^[0-9a-f]{32}$/)
+      await eventually(async () => expect(await rulesOn()).toEqual([phoneRule(), {
+        id: made.uid, name: 'Bills', account: '', on: true, match: 'any', conditions: [{ field: 'from', op: 'ends', value: '@bank.example' }], actions: [{ kind: 'read' }]
+      }]))
+      // Moved and switched off here, the phone sees both; deleted on the phone, it goes here.
+      service.moveRule(made.id, 0)
+      service.saveRule({ ...made, on: false })
+      await eventually(async () => expect((await rulesOn()).map((r) => [r['id'], r['on']])).toEqual([[made.uid, false], [PHONE_RULE, true]]))
+      await phoneWrites((doc) => ({ ...doc, settings: { ...(doc['settings'] as JsonObject), rules: [phoneRule()] } }))
+      await service.syncAll()
+      expect(service.mailRules().map((r) => r.uid)).toEqual([PHONE_RULE])
+    })
+
+    it("of a kind this version doesn't know are kept, never run, and go back as they came", async () => {
+      const newer = phoneRule({ actions: [{ kind: 'forward', to: 'kim@example.org' }], colour: 'red' })
+      await phoneSets([newer])
+      await service.syncAll()
+      expect(service.mailRules()).toEqual([])
+      gmail.add(rawMail({ subject: 'Your receipt' }), { arrived: new Date(clock + 1000) })
+      clock += 60_000
+      await service.syncAll()
+      await service.tick()
+      expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).toEqual([])
+      const made = service.saveRule({ name: 'Bills', account: '', on: true, match: 'all', conditions: [{ field: 'from', op: 'ends', value: '@bank.example' }], actions: [{ kind: 'read' }] })
+      await eventually(async () => expect((await rulesOn()).map((r) => r['id'])).toEqual([PHONE_RULE, made.uid]))
+      expect((await rulesOn())[0]).toEqual(newer)
+    })
+
+    it('changed on both devices at once keep both changes, and a rule changed on both keeps this one', async () => {
+      const made = service.saveRule({ name: 'Bills', account: '', on: true, match: 'all', conditions: [{ field: 'from', op: 'ends', value: '@bank.example' }], actions: [{ kind: 'read' }] })
+      await phoneSets([phoneRule()])
+      await service.syncAll()
+      await eventually(async () => expect(await rulesOn()).toHaveLength(2))
+      const settled = await rulesOn()
+      // The phone renames its own and switches the laptop's off; the laptop meanwhile adds an action to its own.
+      await phoneSets(settled.map((r) => (r['id'] === PHONE_RULE ? { ...r, name: 'Shop receipts' } : { ...r, on: false })))
+      service.saveRule({ ...made, actions: [{ kind: 'read' }, { kind: 'flag' }] })
+      await service.syncAll()
+      expect(service.mailRules().map((r) => [r.name, r.on, r.actions.length])).toEqual([['Bills', true, 2], ['Shop receipts', true, 1]])
+      await eventually(async () => expect((await rulesOn()).map((r) => [r['name'], r['on']])).toEqual([['Bills', true], ['Shop receipts', true]]))
+    })
+  })
 })
 
 it('says nothing to a server it was never signed in to', async () => {

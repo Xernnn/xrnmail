@@ -21,7 +21,7 @@ export const SHARED_FIELDS = [
   'batch', 'summary', 'identities', 'signatures', 'signatureFor', 'templates', 'blocked', 'muted', 'unsubscribed',
   'imagesFrom', 'undoSeconds', 'undoActionSeconds', 'defaultReply', 'quoteReplies', 'darkMail', 'images', 'readAfter',
   'threadOrder', 'afterRemove', 'later', 'swipes', 'swipeLeft', 'swipeLeftLong', 'swipeRight', 'swipeRightLong',
-  'clock24', 'faces', 'hiddenFromAllInboxes'
+  'clock24', 'faces', 'hiddenFromAllInboxes', 'rules'
 ] as const
 export type SharedField = (typeof SHARED_FIELDS)[number]
 
@@ -77,9 +77,10 @@ export function pick(base: Json | undefined, local: Json | undefined, remote: Js
  * Three-way merge of [local] and [remote] against [base], the document as this device last merged
  * it. Field by field: a field changed on one side takes that side's value, and changed on both,
  * [local] wins. Lists of addresses merge as sets, so an address added on one device and another
- * taken out on the other both stand; signatures merge by `id` and templates by `name`. An identity
- * a device made up (no name, no aliases) never beats one with either filled in. A thread's snooze,
- * reminder and pin merge each on its own: changed on both sides, the newer `at` wins. The day's
+ * taken out on the other both stand; signatures merge by `id` and templates by `name`, and mail
+ * rules by `id`, in the order the side that moved them left them. An identity a device made up (no
+ * name, no aliases) never beats one with either filled in. A thread's snooze, reminder and pin merge
+ * each on its own: changed on both sides, the newer `at` wins. The day's
  * Deliver now: the same day is the most used and every release, another day is the newer day.
  */
 export function merge(base: JsonObject | null, local: JsonObject, remote: JsonObject): JsonObject {
@@ -120,6 +121,7 @@ function mergeSettings(base: JsonObject | undefined, local: JsonObject | undefin
       case 'signatureFor': return [key, entries(bb, ll, rr, pick)]
       case 'signatures': return [key, byKey(bb, ll, rr, 'id')]
       case 'templates': return [key, byKey(bb, ll, rr, 'name')]
+      case 'rules': return [key, inOrder(bb, ll, rr, byKey(bb, ll, rr, 'id'), 'id')]
       default: return [key, pick(bb, ll, rr)]
     }
   }))
@@ -205,6 +207,29 @@ function byKey(base: Json | undefined, local: Json | undefined, remote: Json | u
     if (merged !== undefined) out.push(merged)
   }
   return out
+}
+
+/** A list [byKey] merged, in the order the side that reordered it left it: the remote side's when
+ *  only it moved what both sides and the agreed copy have, with what only this side has after, in
+ *  this side's order; else as [byKey] left it, the local side's order first. The phone's merge puts
+ *  mail rules, whose order says which one runs first, the same way. */
+function inOrder(base: Json | undefined, local: Json | undefined, remote: Json | undefined, merged: Json | undefined, id: string): Json | undefined {
+  if (!Array.isArray(merged) || !Array.isArray(local) || !Array.isArray(remote)) return merged
+  const ids = (list: Json | undefined): string[] => {
+    const out: string[] = []
+    for (const item of Array.isArray(list) ? list : []) {
+      const name = isObject(item) ? get(item, id) : undefined
+      if ((typeof name === 'string' || typeof name === 'number') && !out.includes(String(name))) out.push(String(name))
+    }
+    return out
+  }
+  const [b, l, r] = [ids(base), ids(local), ids(remote)]
+  const all = new Set(b.filter((key) => l.includes(key) && r.includes(key)))
+  const [bK, lK, rK] = [b, l, r].map((list) => list.filter((key) => all.has(key)))
+  if (!same(lK, bK) || same(rK, bK)) return merged
+  const named = new Map(ids(merged).map((key, i) => [key, merged[i] as Json]))
+  const theirs = r.filter((key) => named.has(key))
+  return [...theirs, ...ids(merged).filter((key) => !r.includes(key))].map((key) => named.get(key) as Json)
 }
 
 /** When one part of a thread's entry was set: a snooze's or a reminder's `at`, a pin's own time. */
@@ -308,7 +333,8 @@ const KNOWN: Record<string, string[]> = {
   summary: ['senders', 'every', 'time', 'day', 'chosen'],
   identity: [...IDENTITY_FIELDS],
   signature: ['id', 'name', 'html', 'text'],
-  template: ['name', 'text', 'subject']
+  template: ['name', 'text', 'subject'],
+  rule: ['id', 'name', 'account', 'on', 'match', 'conditions', 'actions']
 }
 
 /** [mine] with what [theirs] holds of the same object that this version has no name for. */
@@ -356,6 +382,7 @@ export function keepUnknown(mine: JsonObject, shared: JsonObject | undefined): J
       }
       case 'signatures': return [key, listWithUnknown(value, theirs(key), 'id', KNOWN['signature'] ?? [])]
       case 'templates': return [key, listWithUnknown(value, theirs(key), 'name', KNOWN['template'] ?? [])]
+      case 'rules': return [key, listWithUnknown(value, theirs(key), 'id', KNOWN['rule'] ?? [])]
       default: return [key, value]
     }
   })

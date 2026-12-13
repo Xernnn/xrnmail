@@ -1350,6 +1350,19 @@ describe('blocking', () => {
     await eventually(() => expect(gmail.moved.map((m) => m.to)).toEqual(['[Gmail]/Trash']))
     expect(landed).not.toHaveBeenCalled()
   })
+
+  // Block Domain, as the phone's address menu offers it: "@shop.example" is everyone there, and no
+  // one at a subdomain of it unless that's written too.
+  it('a whole @domain: everyone at it, and nobody at a subdomain of it', async () => {
+    service.block('@Shop.example')
+    expect(service.settings().blocked).toEqual(['@shop.example'])
+    gmail.add(rawMail({ subject: 'Sale', from: 'Shop <news@shop.example>' }), { arrived: new Date(clock + 60_000) })
+    gmail.add(rawMail({ subject: 'Receipt', from: 'Shop mail <news@mail.shop.example>' }), { arrived: new Date(clock + 60_000) })
+    clock += 120_000
+    await service.syncAll()
+    await eventually(() => expect(gmail.moved.map((m) => m.to)).toEqual(['[Gmail]/Trash']))
+    expect(gmail.mails.filter((m) => m.labels.includes('\\Inbox')).map((m) => m.raw.toString().includes('Subject: Receipt'))).toEqual([true])
+  })
 })
 
 // Block sender and Let straight through over a thread left out only the account's own address, so

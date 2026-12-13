@@ -1,7 +1,8 @@
 /**
- * Mail rules: what a message has to say, and what's done with it when it does, kept on this laptop
- * and run as new mail is stored. Both sides read this file: the page to edit rules, the main process
- * to keep them, which cleans whatever the page sends with `cleanRule`.
+ * Mail rules: what a message has to say, and what's done with it when it does, shared with the phone
+ * (docs/design.md, "Shared with the phone") and run as new mail is stored on each device. Both sides
+ * read this file: the page to edit rules, the main process to keep them, which cleans whatever the
+ * page sends with `cleanRule`.
  */
 
 /** What a condition reads. `to` is any recipient, To or Cc; `attachment` any file's name. */
@@ -25,7 +26,11 @@ export type RuleAction =
 export type RuleActionKind = RuleAction['kind']
 
 export interface MailRule {
+  /** This laptop's own number for it. */
   id: number
+  /** What names it on every device: its `id` in the shared document, made at random where the rule
+   *  was made, 32 hex digits. */
+  uid: string
   name: string
   /** The account it's for, or '' for every account. */
   account: string
@@ -36,8 +41,11 @@ export interface MailRule {
   actions: RuleAction[]
 }
 
-/** A rule as the editor sends it: without an id, it's a new one. */
-export type RuleEdit = Omit<MailRule, 'id'> & { id?: number }
+/** A rule as the editor sends it: without an id, it's a new one. A rule kept keeps its `uid`. */
+export type RuleEdit = Omit<MailRule, 'id' | 'uid'> & { id?: number; uid?: string }
+
+/** A rule's shared name as it may be written: what the phone and this laptop make, and no more. */
+export const RULE_UID = /^[0-9A-Za-z_-]{1,64}$/
 
 /** What Apply now did: how many messages it changed, what undoes it, and the thing it did that the
  *  note names. */
@@ -178,6 +186,10 @@ export function cleanRule(value: unknown): RuleEdit {
   if (r['id'] !== undefined) {
     const id = r['id']
     rule.id = typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : bad()
+  }
+  if (r['uid'] !== undefined) {
+    const uid = r['uid']
+    rule.uid = typeof uid === 'string' && RULE_UID.test(uid) ? uid : bad()
   }
   const problem = ruleProblem(rule)
   if (problem) throw new Error(problem)
