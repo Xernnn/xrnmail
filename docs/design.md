@@ -545,7 +545,9 @@ this reaches the server, where the mail sits in the inbox as usual.
 
 `shared/rules.ts` says what a rule is, and `cleanRule` cleans every one the page sends and the profile
 holds; `main/rules.ts` says whether one holds for a message and what the ones that hold ask for. They
-are kept in `rules`, in their order, and an id is never given out twice.
+are kept in `rules`, in their order, and an id is never given out twice. They're shared with the
+phone (see Shared with the phone), each by a `uid` of its own kept in its data, and run on each
+device as it stores new mail; the laptop's id is its own.
 
 - They run in `toStored` (`ruling` in `SyncOptions`), as a sync stores each new message and before
   `holdOf`. A rule that archives, files or deletes makes it mail that doesn't wait, as a filter on
@@ -832,8 +834,13 @@ merged it (the base). Its outline, schema 1:
   `signatures`, `signatureFor`, `templates`, `blocked`, `muted`, `unsubscribed`, `imagesFrom`,
   `undoSeconds`, `undoActionSeconds`, `defaultReply`, `quoteReplies`, `darkMail`, `images`,
   `readAfter`, `threadOrder`, `afterRemove`, `later`, `swipes`, `swipeLeft`, `swipeLeftLong`,
-  `swipeRight`, `swipeRightLong`, `clock24`, `faces` and `hiddenFromAllInboxes` (the accounts, by
-  address, kept out of All Inboxes, merged as a set). Everything else is the device's own:
+  `swipeRight`, `swipeRightLong`, `clock24`, `faces`, `hiddenFromAllInboxes` (the accounts, by
+  address, kept out of All Inboxes, merged as a set) and `rules`, the mail rules in their order.
+  A rule there is `{"id", "name", "account", "on", "match", "conditions", "actions"}` as
+  `shared/rules.ts` names them; its `id` is 32 hex digits made at random by the device that made
+  it (the laptop keeps it as the rule's `uid`, beside its own number). A rule with a condition or an
+  action a device doesn't know (one a newer version made) is kept as it came, isn't run there,
+  and goes back unchanged; the laptop doesn't list it. Everything else is the device's own:
   the theme, the layout and list, the sidebar, keys, quick actions, notices (an identity's
   `notify`, switched on the account's own part of Settings, `sound` and `quietElsewhere`), the backfill window, the xrnhub link, starting at login, and the old
   `focused` lists. A field a device doesn't know is kept as it came, so an older one never
@@ -858,7 +865,10 @@ so an address added on one device and another taken out on the other both stand.
 cut short on either device, since a missing address reads as one taken out: the limit of 200
 applies only to what's added on each device, and Unsubscribed has none; a list as long as 300,000
 (`MOST_LISTED`) is taken whole. Signatures merge
-by `id` and templates by `name`. An identity a device made up (no name and no aliases, only a
+by `id` and templates by `name`. Rules merge by `id` as signatures do, and since their order says
+which runs first, the order is the side's that moved them: when only the other side reordered the
+rules both sides and the base have, the merge takes its order (with what only this side has after,
+in this side's order); otherwise this side's, then what the other side added. An identity a device made up (no name and no aliases, only a
 colour, which is what the phone gives an account it adds) never beats one with either filled in,
 when the copy agreed before had none or a blank one too: the other side's wins whole. One cleared on
 purpose, from an agreed copy that had a name or an alias, is a change like any other and stays

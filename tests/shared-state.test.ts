@@ -196,3 +196,50 @@ describe('what this version has no name for', () => {
       "templates": [{"name": "Thanks", "text": "Ta", "tags": ["x"]}], "newer": 1}`))
   })
 })
+
+describe('merging the mail rules', () => {
+  /** A rule as both devices share it, named [id], with [name] standing in for whatever it says. */
+  const r = (id: string, name = id, more = ''): string =>
+    `{"id": "${id}", "name": "${name}", "account": "", "on": true, "match": "all", "conditions": [{"field": "from", "op": "contains", "value": "shop"}], "actions": [{"kind": "archive"}]${more}}`
+  const rules = (...items: string[]): JsonObject => doc(`{"rules": [${items.join(', ')}]}`)
+  const names = (merged: JsonObject): string[] => ((settingsOf(merged)['rules'] as JsonObject[]) ?? []).map((rule) => `${String(rule['id'])}:${String(rule['name'])}`)
+
+  it('merges by id: one made on either device is on both, one deleted on one goes, one changed on one is changed', () => {
+    const base = rules(r('a'), r('b'), r('c'))
+    const local = rules(r('a', 'A2'), r('b'), r('c'), r('l'))
+    const remote = rules(r('a'), r('c', 'C2'), r('m'))
+    expect(names(merge(base, local, remote))).toEqual(['a:A2', 'c:C2', 'l:l', 'm:m'])
+  })
+
+  it('keeps one changed on one device and deleted on the other, and takes this side when both changed it', () => {
+    const base = rules(r('a'), r('b'))
+    expect(names(merge(base, rules(r('a', 'A2'), r('b')), rules(r('b'))))).toEqual(['a:A2', 'b:b'])
+    expect(names(merge(base, rules(r('a', 'Here'), r('b')), rules(r('a', 'There'), r('b'))))).toEqual(['a:Here', 'b:b'])
+  })
+
+  // Order says which rule runs first, and Stop leaves the rest out: merged as signatures are, in the
+  // local side's order, a rule moved up on the phone went back down at the laptop's next sync.
+  it('takes the order from the side that moved them: the other side, when only it did', () => {
+    const base = rules(r('a'), r('b'), r('c'))
+    expect(names(merge(base, rules(r('a'), r('b'), r('c'), r('l')), rules(r('c'), r('a'), r('b'))))).toEqual(['c:c', 'a:a', 'b:b', 'l:l'])
+    // Added or deleted on the other side isn't moving: this side's order stands.
+    expect(names(merge(base, rules(r('b'), r('a'), r('c')), rules(r('a'), r('b'), r('c'), r('m'))))).toEqual(['b:b', 'a:a', 'c:c', 'm:m'])
+    expect(names(merge(base, rules(r('a'), r('b'), r('c')), rules(r('a'), r('c'))))).toEqual(['a:a', 'c:c'])
+    // Moved on both: this side's.
+    expect(names(merge(base, rules(r('b'), r('a'), r('c')), rules(r('c'), r('b'), r('a'))))).toEqual(['b:b', 'a:a', 'c:c'])
+    // A rule moved on the other side and changed here keeps the change and goes where it was moved.
+    expect(names(merge(base, rules(r('a', 'A2'), r('b'), r('c')), rules(r('b'), r('c'), r('a'))))).toEqual(['b:b', 'c:c', 'a:A2'])
+  })
+
+  it('leaves no rules out of a first merge only when there are none here', () => {
+    const first = json('{"rules": [], "faces": true}')
+    expect(chosen(json('{"rules": [], "faces": true}'), first)).toEqual({})
+    expect(chosen(json(`{"rules": [${r('a')}], "faces": true}`), first)).toEqual({ rules: [json(r('a'))] })
+  })
+
+  it("keeps in each rule, by its id, what a newer version wrote that this one doesn't know", () => {
+    const shared = json(`{"rules": [${r('a', 'A', ', "colour": "red"')}, ${r('gone', 'G', ', "x": 1')}]}`)
+    const mine = json(`{"rules": [${r('a', 'A2')}, ${r('new')}]}`)
+    expect(keepUnknown(mine, shared)).toEqual(json(`{"rules": [${r('a', 'A2', ', "colour": "red"')}, ${r('new')}]}`))
+  })
+})

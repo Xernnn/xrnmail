@@ -16,6 +16,10 @@ export interface LaptopSide {
   /** Shared settings the other device changed, field by field, each cleaned as a change from the
    *  page is before it's kept. */
   takeSettings(part: JsonObject): void
+  /** The mail rules as the shared document holds them, in order (the store's `sharedRules`). */
+  rules(): JsonObject[]
+  /** The mail rules made to match the shared list, which the other device changed. */
+  takeRules(rules: Json[]): void
   store: Store
   now(): number
   changed(): void
@@ -52,7 +56,7 @@ const reminderJson = (r: { at: number; until: number; fired: boolean } | null): 
 
 /**
  * What this laptop holds of the shared document (docs/design.md, "Shared with the phone"): the
- * shared part of its settings, its threads' snoozes, reminders, pins and mutes, and the day's Deliver now.
+ * shared part of its settings and its mail rules, its threads' snoozes, reminders, pins and mutes, and the day's Deliver now.
  * Each comes laid over the copy last agreed with the server, so what this version doesn't know of
  * goes back as it came; and the identity or a thread of an account this laptop hasn't got is left
  * as the phone wrote it.
@@ -65,9 +69,11 @@ export class LaptopShare implements SharedPlace {
     return new Map(this.side.accounts().map((email) => [email.toLowerCase(), email]))
   }
 
-  private part(settings: Settings, identities: JsonObject): JsonObject {
-    const all = settings as unknown as Record<string, unknown>
-    return Object.fromEntries(SHARED_FIELDS.filter((field) => all[field] !== undefined).map((field) => [field, field === 'identities' ? identities : plain(all[field])]))
+  /** The shared fields of [settings], with [identities] and the mail [rules], which the store keeps
+   *  apart from the settings. */
+  private part(settings: Settings, identities: JsonObject, rules: Json[]): JsonObject {
+    const all: Record<string, unknown> = { ...(settings as unknown as Record<string, unknown>), identities, rules }
+    return Object.fromEntries(SHARED_FIELDS.filter((field) => all[field] !== undefined).map((field) => [field, plain(all[field])]))
   }
 
   /** The shared part of this laptop's settings, with what [agreed] holds that this laptop doesn't. */
@@ -82,7 +88,7 @@ export class LaptopShare implements SharedPlace {
     // still has it, would put it back, for ever.
     const ownKeys = new Set(this.side.accounts())
     const theirs = Object.entries(objectOr(get(agreed, 'identities')) ?? {}).filter(([account]) => !ownKeys.has(account))
-    return keepUnknown(this.part(settings, Object.fromEntries([...theirs, ...own])), agreed)
+    return keepUnknown(this.part(settings, Object.fromEntries([...theirs, ...own]), this.side.rules()), agreed)
   }
 
   private threadsPart(agreed: JsonObject | undefined): JsonObject {
@@ -142,7 +148,7 @@ export class LaptopShare implements SharedPlace {
   }
 
   chosen(doc: JsonObject): JsonObject {
-    const first = this.part(this.side.defaults(), {})
+    const first = this.part(this.side.defaults(), {}, [])
     return { ...doc, settings: chosen(objectOr(get(doc, 'settings')) ?? {}, first) }
   }
 
@@ -160,13 +166,16 @@ export class LaptopShare implements SharedPlace {
     if (fields.length === 0) return false
     // Only what this laptop hasn't changed since: a change made meanwhile goes up next time.
     const now = this.settingsPart(before)
-    const first = this.part(this.side.defaults(), {})
+    const first = this.part(this.side.defaults(), {}, [])
     const part = fields
       .filter((field) => same(get(now, field), get(before, field)))
       .map((field): [string, Json | undefined] => [field, get(after, field) ?? get(first, field)])
       .filter((entry): entry is [string, Json] => entry[1] !== undefined)
     if (part.length === 0) return false
-    this.side.takeSettings(Object.fromEntries(part))
+    const rules = part.find(([field]) => field === 'rules')?.[1]
+    if (Array.isArray(rules)) this.side.takeRules(rules)
+    const rest = part.filter(([field]) => field !== 'rules')
+    if (rest.length > 0) this.side.takeSettings(Object.fromEntries(rest))
     return true
   }
 
