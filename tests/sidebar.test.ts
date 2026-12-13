@@ -5,14 +5,14 @@ describe('the sidebar\'s own order', () => {
   it('starts as Edison has it, with everything shown', () => {
     const start = cleanSidebar(undefined)
     expect(arranged(SIDEBAR_FOLDERS, start)).toEqual(['today', 'unread', 'starred', 'pinned', 'summary', 'snoozed', 'reminders', 'attachments', 'drafts', 'spam', 'trash', 'archive', 'sent', 'recent'])
-    expect(arranged(SIDEBAR_ASSISTANT, start)).toEqual(['subscriptions', 'travel', 'packages', 'money', 'events'])
+    expect(arranged(SIDEBAR_ASSISTANT, start)).toEqual(['newSenders', 'subscriptions', 'travel', 'packages', 'money', 'events'])
     expect(start.hidden).toEqual([])
   })
 
   it('keeps a chosen order and what was hidden', () => {
     const choice = cleanSidebar({ order: ['sent', 'today', 'events', 'subscriptions'], hidden: ['spam', 'travel'] })
     expect(arranged(SIDEBAR_FOLDERS, choice).slice(0, 4)).toEqual(['sent', 'recent', 'today', 'unread']) // Recently Seen follows Sent, as it starts out
-    expect(arranged(SIDEBAR_ASSISTANT, choice)).toEqual(['events', 'subscriptions', 'travel', 'packages', 'money'])
+    expect(arranged(SIDEBAR_ASSISTANT, choice)).toEqual(['newSenders', 'events', 'subscriptions', 'travel', 'packages', 'money'])
     expect(choice.hidden).toEqual(['spam', 'travel'])
     expect(cleanSidebar(choice)).toEqual(choice) // made whole once is whole
   })
@@ -38,7 +38,7 @@ describe('the sidebar\'s own order', () => {
     expect(arranged(SIDEBAR_FOLDERS, moved(start, 'sent', 'today')).slice(0, 3)).toEqual(['sent', 'today', 'unread']) // up: it takes the place, the rest go down
     expect(arranged(SIDEBAR_FOLDERS, moved(start, 'recent', 'pinned')).slice(3, 6)).toEqual(['recent', 'pinned', 'summary'])
     expect(arranged(SIDEBAR_FOLDERS, moved(start, 'today', 'starred')).slice(0, 4)).toEqual(['unread', 'starred', 'today', 'pinned']) // down: past it
-    expect(arranged(SIDEBAR_ASSISTANT, moved(start, 'events', 'subscriptions'))).toEqual(['events', 'subscriptions', 'travel', 'packages', 'money'])
+    expect(arranged(SIDEBAR_ASSISTANT, moved(start, 'events', 'subscriptions'))).toEqual(['newSenders', 'events', 'subscriptions', 'travel', 'packages', 'money'])
     expect(moved(start, 'events', 'today')).toEqual(start) // not into the other list
     expect(moved(start, 'today', 'today')).toEqual(start)
   })
@@ -52,7 +52,7 @@ describe('saved searches in the sidebar', () => {
     const choice = withSaved(withSaved(cleanSidebar(null), canvas), uni)
     expect(choice.saved).toEqual([canvas, uni])
     expect(arranged(SIDEBAR_FOLDERS, choice).slice(-3)).toEqual(['recent', 'search:k1', 'search:k2'])
-    expect(arranged(SIDEBAR_ASSISTANT, choice)).toEqual(['subscriptions', 'travel', 'packages', 'money', 'events'])
+    expect(arranged(SIDEBAR_ASSISTANT, choice)).toEqual(['newSenders', 'subscriptions', 'travel', 'packages', 'money', 'events'])
     expect(choice.hidden).toEqual([])
     expect(savedAt(choice, 'search:k2')).toEqual(uni)
     expect(savedAt(choice, 'today')).toBeUndefined()

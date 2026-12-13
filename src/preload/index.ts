@@ -46,6 +46,7 @@ const api: MailApi = {
   snooze: (targets, until) => call('snooze', targets, until),
   unsnooze: (targets) => call('unsnooze', targets),
   remind: (message, until) => call('remind', message, until),
+  remindThreads: (targets, until) => call('remindThreads', targets, until),
   unremind: (targets) => call('unremind', targets),
   pin: (targets, on) => call('pin', targets, on),
   mute: (targets, on) => call('mute', targets, on),

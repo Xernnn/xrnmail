@@ -30,7 +30,7 @@ test('a plain server: choosing the service, entering its details, and reading fo
   await page.getByRole('button', { name: 'Add' }).click()
   await expect(page.getByText('In the inbox')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('heading', { name: 'Folders' })).toBeVisible()
-  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await page.getByRole('button', { name: /^Work( \d+)?$/ }).click()
   await expect(page.getByText('Filed under work')).toBeVisible()
   // A folder of its own, made from Edit Menu, is a folder on the server, read from then on.
   await page.locator('.sidebar-foot .status').click({ button: 'right' })

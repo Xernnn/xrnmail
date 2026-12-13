@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
 import {
-  AtSign, Ban, Bell, ChevronRight, Clock, Info, Keyboard, LayoutTemplate, ListFilter, MousePointerClick, Newspaper, Palette, Signature, SlidersHorizontal, Smartphone
+  AtSign, Ban, Bell, ChevronRight, Clock, Info, Keyboard, LayoutTemplate, ListFilter, MousePointerClick, Newspaper, Palette, Signature, SlidersHorizontal, Smartphone,
+  UserCheck
 } from 'lucide-react'
 import {
-  INLINE_PICTURES, QUICK_SLOTS, type AccountView, type Identity, type ProfilePatch, type QuickAction, type SenderList, type Settings, type ShareView, type Signature as SignatureKept,
+  INLINE_PICTURES, QUICK_SLOTS, type AccountView, type Identity, type ProfilePatch, type QuickAction, type QuietHours, type SenderList, type Settings, type ShareView, type Signature as SignatureKept,
   type SummarySettings, type SwipeAction, type Template
 } from '@shared/types'
 import { asDataUrl, escapeAttribute, FormatBar, signatureMarkup, textOf } from './Composer'
@@ -20,16 +21,18 @@ import { Rules } from './Rules'
 import { AddAccount } from './Setup'
 import { AccountFace, OutsideAll } from './Sidebar'
 import { SummarySchedule } from './Summary'
+import { EVERYTHING_DAYS } from '@shared/types'
+import { withNickname } from '@shared/nicknames'
 import icon from './icon.svg'
 import hubTile from './apps/xrnhub.svg'
 import hubTileSmall from './apps/xrnhub-16.svg'
 
-const KEEP_DAYS = [30, 90, 365, 1095]
+const KEEP_DAYS = [30, 90, 365, 1095, EVERYTHING_DAYS]
 
 type Ask = (asking: Omit<Question, 'answer'>) => Promise<boolean>
 
 export type Tab =
-  'general' | 'notifications' | 'accounts' | 'appearance' | 'actions' | 'shortcuts' | 'signatures' | 'templates' | 'summary' | 'blocked' | 'rules' | 'batches' | 'sync' | 'hub' | 'about'
+  'general' | 'notifications' | 'accounts' | 'appearance' | 'actions' | 'shortcuts' | 'signatures' | 'templates' | 'summary' | 'blocked' | 'senders' | 'rules' | 'batches' | 'sync' | 'hub' | 'about'
 
 type TabIcon = ComponentType<{ className?: string; size?: number; 'aria-hidden'?: 'true' }>
 
@@ -41,14 +44,14 @@ const TABS: [Tab, string, TabIcon][] = [
   ['general', 'General', SlidersHorizontal], ['notifications', 'Notifications', Bell], ['accounts', 'Accounts', AtSign],
   ['appearance', 'Appearance', Palette], ['actions', 'Customize Actions', MousePointerClick], ['shortcuts', 'Shortcuts', Keyboard],
   ['signatures', 'Signatures', Signature], ['templates', 'Templates', LayoutTemplate], ['summary', 'Summary', Newspaper], ['blocked', 'Blocked Senders', Ban],
-  ['rules', 'Rules', ListFilter], ['batches', 'Batches', Clock], ['sync', 'Phone', Smartphone], ['hub', 'xrnhub', HubIcon], ['about', 'About', Info]
+  ['senders', 'New Senders', UserCheck], ['rules', 'Rules', ListFilter], ['batches', 'Batches', Clock], ['sync', 'Phone', Smartphone], ['hub', 'xrnhub', HubIcon], ['about', 'About', Info]
 ]
 
 /** What each page holds, for the search box. */
 const TAB_WORDS: Record<Tab, string> = {
-  general: 'focused other inbox layout archived deleted next previous back list undo how long seconds move send default reply all quote original include mark read seen thread conversation order oldest newest first snooze send later today evening tomorrow weekend next week pictures images faces photos logos gravatar tray background start login mail links mailto default',
-  notifications: 'new mail tell account focused other only mute muted senders unmute quiet sound chime silent phone other device',
-  accounts: 'add remove service name alias sends as colour color keep laptop days photo picture avatar gravatar face all inboxes unified hide hidden notifications',
+  general: 'focused other inbox layout archived deleted next previous back list undo how long seconds move send default reply all quote original include bcc myself copy mark read seen thread conversation order oldest newest first snooze send later today evening tomorrow weekend next week pictures images faces photos logos gravatar tray background start login mail links mailto default',
+  notifications: 'new mail tell account focused other only mute muted senders unmute quiet sound chime silent phone other device quiet hours do not disturb night weekdays',
+  accounts: 'add remove service name nickname alias sends as colour color keep laptop days everything photo picture avatar gravatar face all inboxes unified hide hidden notifications',
   appearance: 'theme look dark light darken mail colours colors white page icons sidebar edit menu entries order hide show preview lines attachment cards files important importance markers gmail clock 24-hour time',
   actions: 'quick actions hover pointer swipe left right short long archive flag delete read snooze',
   shortcuts: 'keys keyboard set edison gmail apple mail outlook inbox change press reset',
@@ -56,6 +59,7 @@ const TAB_WORDS: Record<Tab, string> = {
   templates: 'template ready text',
   summary: 'subscription summary digest newsletters daily weekly schedule time turn off',
   blocked: 'senders block unblock trash',
+  senders: 'new senders screen screener gatekeeper accept accepted unknown strangers block',
   rules: 'mail rules filters conditions actions label move folder archive read flag delete important summary straight through apply now',
   batches: 'new mail as it arrives live real time instantly push idle in batches delivery times straight through vip early deliver now',
   sync: 'phone share home server device login password connect',
@@ -377,6 +381,7 @@ function General(props: { settings: Settings; save: Save }): ReactNode {
         <Choice label="Default reply" value={settings.defaultReply} set={(defaultReply) => save({ defaultReply })}
           options={[['reply', 'Reply'], ['replyAll', 'Reply All']]} />
         <Check label="Quote the original message in a reply" on={settings.quoteReplies} set={(quoteReplies) => save({ quoteReplies })} />
+        <Check label="Always Bcc myself" on={settings.bccSelf} set={(bccSelf) => save({ bccSelf })} />
       </section>
       <section>
         <h3>Reading</h3>
@@ -436,6 +441,7 @@ function Notifications(props: { accounts: AccountView[]; ids: Identities; settin
         <Check label="Sound" on={settings.sound} set={(sound) => save({ sound })} />
         <Check label="Quiet while on the other device" on={settings.quietElsewhere} set={(quietElsewhere) => save({ quietElsewhere })} />
       </section>
+      <QuietHoursPart quiet={settings.quietHours} save={(quietHours) => save({ quietHours })} />
       <section>
         <h3>Muted senders</h3>
         {muted.length === 0 && <p className="muted note">None</p>}
@@ -458,6 +464,8 @@ function Accounts(props: {
   accounts: AccountView[]; settings: Settings; ids: Identities; saveKeep(days: number): void; ask: Ask
   /** In All Inboxes, or kept out of it. */
   inAll(email: string, on: boolean): void
+  /** The account's nickname, or none with a blank one. */
+  nickname(email: string, nickname: string): void
   /** The account whose own part to show first: Notifications opened it, a new one each time. */
   focus: { email: string } | null
 }): ReactNode {
@@ -551,6 +559,8 @@ function Accounts(props: {
       {accounts.map((a) => (
         <section key={a.id} className="identity" aria-label={a.email} ref={(at) => { if (at) sections.current.set(a.email, at); else sections.current.delete(a.email) }}>
           <h3>{a.email}</h3>
+          <Nickname label="Nickname" aria={`Nickname for ${a.email}`} value={settings.accountNicknames[a.email.toLowerCase()] ?? ''}
+            save={(nickname) => props.nickname(a.email, nickname)} />
           <label>
             Your name
             <input value={ids.who(a.email).name} onChange={(e) => ids.edit(a.email, { name: e.target.value })} onBlur={() => ids.flush(a.email)} />
@@ -574,7 +584,7 @@ function Accounts(props: {
         <h3>On this laptop</h3>
         <Choice label="Keep mail from the last" value={settings.backfillDays} set={saveKeep}
           options={[...new Set([...KEEP_DAYS, settings.backfillDays])].sort((a, b) => a - b)
-            .map((n) => [n, n >= 365 ? `${Math.round(n / 365)} year${n >= 730 ? 's' : ''}` : `${n} days`])} />
+            .map((n) => [n, n >= EVERYTHING_DAYS ? 'Everything' : n >= 365 ? `${Math.round(n / 365)} year${n >= 730 ? 's' : ''}` : `${n} days`])} />
       </section>
     </>
   )
@@ -773,6 +783,73 @@ function Signatures(props: { accounts: AccountView[]; settings: Settings; change
   )
 }
 
+/** A nickname, kept when the box is left or Enter is pressed; blank, the real name shows again. */
+export function Nickname(props: { label: string; aria: string; value: string; save(nickname: string): void }): ReactNode {
+  const [typed, setTyped] = useState(props.value)
+  useEffect(() => setTyped(props.value), [props.value])
+  const keep = (): void => {
+    if (typed.trim() !== props.value) props.save(typed)
+  }
+  return (
+    <label>
+      {props.label}
+      <input aria-label={props.aria} value={typed} maxLength={80} onChange={(e) => setTyped(e.target.value)} onBlur={keep}
+        onKeyDown={(e) => { if (e.key === 'Enter') keep() }} />
+    </label>
+  )
+}
+
+/** Quiet hours: new mail is still shown, only without a sound or a pop-up, in the hours chosen. */
+function QuietHoursPart(props: { quiet: QuietHours; save(quiet: QuietHours): void }): ReactNode {
+  const { quiet } = props
+  return (
+    <section>
+      <Check label="Quiet hours" on={quiet.on} set={(on) => props.save({ ...quiet, on })} />
+      {quiet.on && (
+        <div className="quiet-hours">
+          <label className="inline">From<input type="time" aria-label="Quiet from" value={quiet.from} required
+            onChange={(e) => { if (e.target.value) props.save({ ...quiet, from: e.target.value }) }} /></label>
+          <label className="inline">To<input type="time" aria-label="Quiet to" value={quiet.to} required
+            onChange={(e) => { if (e.target.value) props.save({ ...quiet, to: e.target.value }) }} /></label>
+          <Choice label="Days" value={quiet.days} set={(days) => props.save({ ...quiet, days })} options={[['every', 'Every day'], ['weekdays', 'Weekdays']]} />
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** New senders: the switch, shared with the phone, and who has been let in. */
+function NewSendersPart(props: { on: boolean; accepted: string[]; save: Save; senders: Senders }): ReactNode {
+  const [adding, setAdding] = useState('')
+  const add = (): void => {
+    const who = adding.trim()
+    if (!who) return
+    props.senders('accepted', who, true)
+    setAdding('')
+  }
+  return (
+    <>
+      <section>
+        <Check label="Hold new senders" on={props.on} set={(newSenders) => props.save({ newSenders })} />
+      </section>
+      <section>
+        <h3>Accepted{props.accepted.length > 0 && <span className="muted"> {props.accepted.length}</span>}</h3>
+        {props.accepted.length === 0 && <p className="muted note">None</p>}
+        {props.accepted.map((who) => (
+          <div className="line" key={who}>
+            <span className="grow">{who}</span>
+            <button className="quiet" aria-label={`Take ${who} off Accepted`} onClick={() => props.senders('accepted', who, false)}>Remove</button>
+          </div>
+        ))}
+        <form className="line" onSubmit={(e) => { e.preventDefault(); add() }}>
+          <input className="grow" aria-label="Sender to accept" placeholder="Address or @domain" value={adding} onChange={(e) => setAdding(e.target.value)} />
+          <button type="submit" className="quiet" disabled={!adding.trim()}>Accept</button>
+        </form>
+      </section>
+    </>
+  )
+}
+
 function Blocked(props: { blocked: string[]; senders: Senders }): ReactNode {
   const [adding, setAdding] = useState('')
   const add = (): void => {
@@ -955,7 +1032,8 @@ function Pages(props: {
           const who = email.toLowerCase()
           const rest = now.hiddenFromAllInboxes.filter((kept) => kept !== who)
           return { profile: { hiddenFromAllInboxes: on ? rest : [...rest, who] } }
-        })} focus={props.focus} />}
+        })} focus={props.focus}
+        nickname={(email, nickname) => change((now) => ({ profile: { accountNicknames: withNickname(now.accountNicknames, email.toLowerCase(), nickname) } }))} />}
       {page === 'appearance' && <Appearance settings={settings} save={save} editMenu={props.editMenu} />}
       {page === 'actions' && <Actions settings={settings} save={save} change={change} />}
       {page === 'shortcuts' && <Shortcuts set={settings.keys} changes={settings.keyChanges[settings.keys] ?? {}} change={change} />}
@@ -963,6 +1041,7 @@ function Pages(props: {
       {page === 'templates' && <Templates templates={settings.templates} save={(edit) => change((now) => ({ profile: { templates: edit(now.templates) } }))} />}
       {page === 'summary' && <Summary summary={settings.summary} save={(summary) => change(() => ({ summary }))} ask={props.ask} />}
       {page === 'blocked' && <Blocked blocked={settings.blocked} senders={senders} />}
+      {page === 'senders' && <NewSendersPart on={settings.newSenders} accepted={settings.accepted} save={save} senders={senders} />}
       {page === 'rules' && <Rules accounts={accounts} version={props.version} undoSeconds={settings.undoActionSeconds} ask={props.ask} start={props.rule} started={props.ruleTaken} />}
       {page === 'batches' && <Batches key={settings.batch.vip.join()} batch={settings.batch} change={change} />}
       {page === 'sync' && <Share version={props.version} />}

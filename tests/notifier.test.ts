@@ -220,6 +220,23 @@ describe('new mail while the phone is the one in use', () => {
   })
 })
 
+describe('new mail in the quiet hours', () => {
+  it('is shown, low and with no sound, without asking the phone; a reminder coming back still rings', async () => {
+    const quiet = vi.fn(async () => false)
+    const { runner, ran } = fakeRunner(async () => "(['body'],)")
+    const { deps, notices: shown } = notices(runner, { sound: () => true, quiet, quietHours: () => true })
+    shown.landed(3)
+    await settle()
+    expect(quiet).not.toHaveBeenCalled()
+    expect(deps.plain.mock.calls.map((call) => [call[0], call[3]])).toEqual([[3, true]])
+    expect(ran.map(([file]) => file)).not.toContain('pw-play')
+    shown.landed(1, undefined, true)
+    await settle()
+    expect(deps.plain.mock.calls.map((call) => [call[0], call[3]])).toEqual([[3, true], [1, false]])
+    expect(ran.map(([file]) => file)).toContain('pw-play')
+  })
+})
+
 describe('the sound', () => {
   const players = (ran: [string, string[]][]): [string, string[]][] => ran.filter(([file]) => file !== 'gdbus')
 

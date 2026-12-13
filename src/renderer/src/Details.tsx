@@ -9,6 +9,10 @@ export interface AddressActions {
   /** Searches for what's given. Not there in a window of its own, which has no search. */
   find?(text: string): void
   block(address: string): void
+  /** Block @domain from a person's menu, or Unblock @domain; [sender] is the message's own sender. */
+  blockDomain?(domain: string, on: boolean, sender: boolean): void
+  /** What Block @domain is offered for an address, as domainBlock reads it. */
+  domainFor?(address: string): { domain: string; blocked: boolean } | null
   mute(address: string, on: boolean): void
   muted(address: string): boolean
   /** Null while nothing waits for a delivery. */
@@ -82,6 +86,7 @@ function Person(props: {
   const address = who.address
   const mine = own.includes(address.toLowerCase())
   const muted = actions.muted(address)
+  const domain = mine || !actions.blockDomain ? null : actions.domainFor?.(address) ?? null
   const item = (Icon: LucideIcon, label: string, run: () => void): ReactNode => (
     <button type="button" role="menuitem" className="menu-item" onClick={() => { props.close(); run() }}>
       <Icon size={15} aria-hidden="true" /> {label}
@@ -117,6 +122,7 @@ function Person(props: {
           {!mine && actions.straight && !actions.isStraight(address) && item(Zap, 'Let straight through', () => actions.straight?.(address, true))}
           {!mine && actions.straight && actions.listedExactly(address) && item(Hourglass, 'Hold for deliveries', () => actions.straight?.(address, false))}
           {!mine && props.sender && item(Ban, 'Block sender', () => actions.block(address))}
+          {domain && item(Ban, `${domain.blocked ? 'Unblock' : 'Block'} ${domain.domain}`, () => actions.blockDomain?.(domain.domain, !domain.blocked, props.sender === true))}
         </span>
       )}
     </span>

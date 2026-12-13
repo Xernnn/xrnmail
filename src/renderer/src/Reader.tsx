@@ -4,6 +4,7 @@ import {
   Filter, Flag, FolderInput, Forward, Hourglass, Inbox, ListFilter, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Plane, Printer, Reply, SquareArrowOutUpRight,
   ReplyAll, Tag, TextSearch, Ticket, Trash2, TriangleAlert, Truck, Undo2, Volume2, VolumeX, X, Zap, type LucideIcon
 } from 'lucide-react'
+import { domainBlock } from '@shared/block-domain'
 import { hasMatch } from '@shared/find'
 import { imagesLoad } from '@shared/images'
 import { hintFor, type KeyCommand } from '@shared/keys'
@@ -24,7 +25,7 @@ const nameOf = (who: Address): string => plainName(who.name) || who.address || '
 const SYSTEM_SENDER = /^(?:mailer-daemon|postmaster)@/i
 
 export type ReplyKind = 'reply' | 'replyAll' | 'forward'
-export type Panel = 'snooze' | 'labels' | 'move' | 'more' | null
+export type Panel = 'snooze' | 'labels' | 'move' | 'more' | 'remind' | null
 
 const FORWARDED = /^\s*(fwd?|tr|wg|rv|i)\s*:/i
 /** Threads longer than this show their ends, with the middle folded away. */
@@ -313,11 +314,15 @@ export function Reader(props: {
   /** It's snoozed, and can be brought back now. */
   unsnooze?: () => void
   remind(message: number, at: number): void
+  /** Remind me: the thread comes back at [at] unless someone else writes first. */
+  remindThread?: (at: number) => void
   /** Its reminder goes. */
   unremind(): void
   reply(kind: ReplyKind, message: number): void
   unsubscribe(message: number): void
   block(address: string): void
+  /** Block @domain, or Unblock it; [sender] is the thread's sender's, so the thread goes to Trash too. */
+  blockDomain?: (domain: string, on: boolean, sender: boolean) => void
   rsvp(message: number, answer: Rsvp): void
   setFocus(address: string, focused: boolean): void
   trust(address: string): void
@@ -433,6 +438,8 @@ export function Reader(props: {
     write: props.write,
     find: props.find,
     block: props.block,
+    blockDomain: props.file ? undefined : props.blockDomain,
+    domainFor: (address) => domainBlock(address, own, settings?.blocked ?? [], bins),
     mute: props.mute,
     muted: (address) => (settings?.muted ?? []).includes(address.toLowerCase()),
     straight: vip !== null && !bins ? props.straight : null,
@@ -500,8 +507,13 @@ export function Reader(props: {
         )}
         <div className="anchor">
           <IconButton icon={MoreVertical} label="More" click={() => setPanel(panel === 'more' ? null : 'more')} />
+          {panel === 'remind' && props.remindThread && (
+            <TimeMenu title="Remind me" right pick={(at) => { setPanel(null); props.remindThread?.(at) }} close={() => setPanel(null)} />
+          )}
           {panel === 'more' && (
             <Popover right close={() => setPanel(null)}>
+              {!bins && !props.file && props.remindThread && moreItem(BellRing, 'Remind me', () => setPanel('remind'))}
+              {!bins && !props.file && last.remind && moreItem(BellOff, 'Remove reminder', props.unremind)}
               {!bins && !props.file && moreItem(pinned ? PinOff : Pin, pinned ? 'Unpin thread' : 'Pin thread', () => props.pin(!pinned))}
               {!bins && !props.file && moreItem(threadMuted ? Volume2 : VolumeX, threadMuted ? 'Unmute thread' : 'Mute thread', () => props.muteThread(!threadMuted))}
               {!bins && !props.file && moreItem(OctagonAlert, 'Report spam', () => act({ kind: 'spam' }, 'Reported as spam'))}

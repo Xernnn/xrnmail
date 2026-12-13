@@ -226,6 +226,33 @@ export interface Settings {
    *  once (its unread figure, the window's and the tray's, Unread and Today). Each still syncs, and
    *  its own inbox, folders and search show its mail. Shared with the phone. */
   hiddenFromAllInboxes: string[]
+  /** New senders: new inbox mail from someone an account has never had to do with waits out of the
+   *  inbox, unannounced, until it's accepted or blocked. Shared with the phone. */
+  newSenders: boolean
+  /** Addresses or @domains let in from New senders. Shared, merged as a set, with no limit. */
+  accepted: string[]
+  /** Every message sent goes to its own From address too, in Bcc. Shared. */
+  bccSelf: boolean
+  /** Accounts' nicknames, by lower-cased address, shown in place of the address. Shared. */
+  accountNicknames: Record<string, string>
+  /** Folders' and labels' nicknames, by `folderKey`: shown in place of their names. The server's
+   *  folder keeps its own, which moves and labels use. Shared. */
+  folderNicknames: Record<string, string>
+  /** New mail is told of without a sound or a pop-up in these hours. This laptop's own. */
+  quietHours: QuietHours
+}
+
+/** "Keep mail from the last": Everything, as days. Far enough back for any mailbox there is. */
+export const EVERYTHING_DAYS = 36_500
+
+/** Do not disturb by the clock: from [from] to [to] ("HH:MM"), every day or on weekdays only. A [to]
+ *  at or before [from] ends the next day; the same time for both is the whole day. A night belongs to
+ *  the day it starts on. */
+export interface QuietHours {
+  on: boolean
+  from: string
+  to: string
+  days: 'every' | 'weekdays'
 }
 
 /** A picture for an address: a person's photo, or a company's logo, as a data: address. */
@@ -388,6 +415,8 @@ export interface LabelCount {
   account: string
   label: string
   count: number
+  /** Its threads with something unread, as the sidebar's figure beside it. */
+  unread?: number
 }
 
 export interface Overview {
@@ -405,6 +434,20 @@ export interface Overview {
   summary: SummaryOverview
   /** Each saved search's threads with something unread, by its id. */
   saved: Record<string, number>
+  /** How many senders wait in New senders, while it's on. */
+  newSenders: number
+}
+
+/** Someone waiting in New senders: on one account, with their newest held message. */
+export interface NewSender {
+  account: string
+  address: string
+  name: string
+  subject: string
+  thread: string
+  latest: number
+  /** How many of their messages wait. */
+  count: number
 }
 
 export interface SummaryOverview {
@@ -420,7 +463,7 @@ export interface SummaryOverview {
 
 export type ListQuery =
   | { kind: 'inbox'; account?: string; focus?: 'focused' | 'other' }
-  | { kind: 'starred' | 'pinned' | 'snoozed' | 'reminders' | 'sent' | 'all' | 'archive' | 'trash' | 'spam' | 'attachments' | 'today' | 'recent' | 'summary'; account?: string }
+  | { kind: 'starred' | 'pinned' | 'snoozed' | 'reminders' | 'sent' | 'all' | 'archive' | 'trash' | 'spam' | 'attachments' | 'today' | 'recent' | 'summary' | 'newSenders'; account?: string }
   /** [keep] is the open thread, which stays listed while it's read. */
   | { kind: 'unread'; account?: string; keep?: ThreadRef }
   | { kind: 'label'; account: string; label: string }
@@ -523,15 +566,16 @@ export type Rsvp = 'ACCEPTED' | 'TENTATIVE' | 'DECLINED'
 
 /** The lists of senders that are added to and taken from one at a time: straight through, the
  *  Summary, muted, blocked, and those whose pictures load by themselves. */
-export type SenderList = 'vip' | 'summary' | 'muted' | 'blocked' | 'imagesFrom'
-export const SENDER_LISTS: readonly SenderList[] = ['vip', 'summary', 'muted', 'blocked', 'imagesFrom']
+export type SenderList = 'vip' | 'summary' | 'muted' | 'blocked' | 'imagesFrom' | 'accepted'
+export const SENDER_LISTS: readonly SenderList[] = ['vip', 'summary', 'muted', 'blocked', 'imagesFrom', 'accepted']
 
 /** Only what's named changes. Each account named in `identities` has its identity replaced, and the
  *  others are left as they are. */
 export type ProfilePatch = Partial<Pick<Settings,
   'identities' | 'signatures' | 'signatureFor' | 'templates' | 'blocked' | 'muted' | 'notifyFocusedOnly' | 'sound' | 'quietElsewhere' | 'undoSeconds' | 'undoActionSeconds' | 'defaultReply' | 'quoteReplies' | 'theme' | 'darkMail' | 'focused' | 'layout' | 'afterRemove' | 'previewLines' | 'attachmentCards' | 'sidebar' | 'sidebarIcons' | 'importanceMarks' | 'clock24' | 'keys' | 'keyChanges' |
   'quickOn' | 'quickActions' | 'swipes' | 'swipeLeft' | 'swipeLeftLong' | 'swipeRight' | 'swipeRightLong' |
-  'background' | 'startAtLogin' | 'images' | 'imagesFrom' | 'readAfter' | 'threadOrder' | 'faces' | 'hiddenFromAllInboxes'>> & {
+  'background' | 'startAtLogin' | 'images' | 'imagesFrom' | 'readAfter' | 'threadOrder' | 'faces' | 'hiddenFromAllInboxes' |
+  'newSenders' | 'bccSelf' | 'accountNicknames' | 'folderNicknames' | 'quietHours'>> & {
   /** Only the times named. */
   later?: Partial<LaterTimes>
 }
@@ -632,6 +676,8 @@ export interface MailApi {
   /** Brings a message you sent, and its thread, back to the inbox at [until] if nobody else has
    *  written in it by then. */
   remind(message: number, until: number): Promise<void>
+  /** Remind me: the threads come back at [until] unless someone else writes in them first. */
+  remindThreads(targets: ThreadRef[], until: number): Promise<void>
   unremind(targets: ThreadRef[]): Promise<void>
   /** Keeps threads under Pinned, or lets them go. It's kept on this laptop: mail servers have no such mark. */
   pin(targets: ThreadRef[], on: boolean): Promise<void>

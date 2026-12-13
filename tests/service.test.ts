@@ -919,7 +919,7 @@ describe('changing mail', () => {
     await eventually(() => expect(fakeMail('One').flags).not.toContain('\\Seen'))
     service.act([thread], { kind: 'label', label: 'Work', add: true })
     await eventually(() => expect(fakeMail('One').labels).toContain('Work'))
-    expect(service.overview().labels).toEqual([{ account: ME, label: 'Work', count: 1 }])
+    expect(service.overview().labels).toEqual([{ account: ME, label: 'Work', count: 1, unread: 1 }])
   })
 
   it('Gmail\'s importance shows on a thread, both ways, and marking it goes to Gmail as its label, offline too', async () => {
@@ -1243,6 +1243,25 @@ describe('reminders', () => {
     await later(UNDO_MS + 1000)
     expect(gmail.writes().filter((c) => /STORE|MOVE/.test(c))).toEqual([]) // it was only here that it came back
     expect(store.reminder(ref)).toBeNull()
+  })
+
+  // As the phone's Remind me: any thread, not only one with mail you sent.
+  it('Remind me brings any thread back to the top of the inbox, unless someone else writes first', async () => {
+    gmail.add(rawMail({ subject: 'Lease', from: 'Ada <ada@example.com>' }), { arrived: past(30) })
+    gmail.add(rawMail({ subject: 'Tickets', from: 'Bo <bo@example.org>' }), { arrived: past(20) })
+    await service.syncAll()
+    const ref = (subject: string): { account: string; thread: string } =>
+      ({ account: ME, thread: service.list({ kind: 'all' }).find((r) => r.subject === subject)?.thread ?? '' })
+    expect(() => service.remindThreads([ref('Lease')], clock - 1)).toThrow('Pick a time in the future.')
+    service.remindThreads([ref('Lease'), ref('Tickets')], clock + 3_600_000)
+    expect(service.list({ kind: 'reminders' }).map((r) => r.subject).sort()).toEqual(['Lease', 'Tickets'])
+    gmail.add(rawMail({ subject: 'Re: Tickets', from: 'Bo <bo@example.org>' }), { arrived: new Date(clock + 60_000), thread: gmail.mails.at(-1)?.thread })
+    clock += 120_000
+    await service.syncAll()
+    await later(1000)
+    expect(service.list({ kind: 'reminders' }).map((r) => r.subject)).toEqual(['Lease'])
+    await later(3_600_000)
+    expect(service.list({ kind: 'inbox' })[0]).toMatchObject({ subject: 'Lease', remind: { fired: true } })
   })
 
   it('goes when someone else writes in the thread, and not when you do', async () => {
@@ -2488,7 +2507,7 @@ describe('the sidebar', () => {
     const canvas = { id: 'c1', name: 'Canvas', text: 'from:canvas' }
     service.saveProfile({ sidebar: { ...service.settings().sidebar, saved: [canvas, { id: 'f1', name: 'Files', text: 'has:attachment' }] } })
     expect(service.settings().sidebar.saved).toEqual([canvas, { id: 'f1', name: 'Files', text: 'has:attachment' }])
-    expect(service.settings().sidebar.order.slice(-7, -5)).toEqual(['search:c1', 'search:f1']) // at the end of the folders
+    expect(service.settings().sidebar.order.slice(-8, -6)).toEqual(['search:c1', 'search:f1']) // at the end of the folders
     expect(service.list({ kind: 'saved', ...canvas }).map((row) => row.subject)).toEqual(['Quiz 3 opens'])
     expect(service.overview().saved).toEqual({ c1: 1, f1: 0 })
     service.thread(ME, ref('Quiz 3 opens').thread)
@@ -2507,7 +2526,7 @@ describe('the sidebar', () => {
     const saved = service.settings().sidebar
     expect(saved.order.slice(0, 4)).toEqual(['sent', 'recent', 'today', 'unread'])
     expect(saved.hidden).toEqual(['spam'])
-    expect(new Set(saved.order).size).toBe(19)
+    expect(new Set(saved.order).size).toBe(20)
     service.saveProfile({ theme: 'dark' }) // another setting leaves it be
     expect(service.settings().sidebar).toEqual(saved)
     // As a version before Pinned would have saved it: Pinned turns up after Flagged, shown.

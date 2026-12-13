@@ -75,7 +75,7 @@ describe('a first sync', () => {
     await sync()
     expect(store.list({ kind: 'label', account: ACCOUNT, label: 'Receipts' }, now + 1000)).toHaveLength(1)
     expect(store.list({ kind: 'inbox' }, now + 1000)[0]?.unread).toBe(0)
-    expect(store.labelCounts(now + 1000)).toEqual([{ account: ACCOUNT, label: 'Receipts', count: 1 }])
+    expect(store.labelCounts(now + 1000)).toEqual([{ account: ACCOUNT, label: 'Receipts', count: 1, unread: 0 }])
   })
 
   it('reads system labels however Gmail writes them', async () => {
@@ -83,7 +83,7 @@ describe('a first sync', () => {
     gmail.add(rawMail({ subject: 'Bare' }), { labels: ['\\Inbox', 'Muy Importante'] })
     await sync()
     expect(store.list({ kind: 'inbox' }, now + 1000)).toHaveLength(1)
-    expect(store.labelCounts(now + 1000)).toEqual([{ account: ACCOUNT, label: 'Muy Importante', count: 1 }])
+    expect(store.labelCounts(now + 1000)).toEqual([{ account: ACCOUNT, label: 'Muy Importante', count: 1, unread: 1 }])
   })
 
   it('reads Vietnamese subjects and finds them without their marks', async () => {

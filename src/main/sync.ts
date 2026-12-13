@@ -30,6 +30,9 @@ export interface SyncOptions {
    *  that files it away, lets it through or holds it for the Summary decides that; null when they
    *  have nothing to say. Not asked when a folder is starting over. */
   ruling?: (mail: ParsedMail, remote: RemoteMail, labels: string[], holdFrom: number) => Ruled | null
+  /** Whether a new message waits as one from a new sender (New senders), with the labels the rules
+   *  leave it with. Not asked when a folder is starting over. */
+  screens?: (mail: StoredMail, labels: string[], holdFrom: number, ruled: Ruled | null) => boolean
   /** Messages in a folder with a change on its way. What the server says about them is out of date. */
   busy?: (box: string) => Set<number>
   /** Which side of the inbox it goes, and what the Assistant makes of it. */
@@ -143,6 +146,7 @@ export async function toStored(remote: RemoteMail, box: MailboxRef, gmail: boole
     byRule
   }
   if (ruled) rulings.set(stored, ruled)
+  if (options.screens?.(stored, after, holdFrom, ruled)) stored.screened = true
   return stored
 }
 
@@ -167,7 +171,7 @@ async function syncBox(source: MailSource, store: Store, options: SyncOptions, b
       const wanted = new Set(missing.slice(i, i + CHUNK))
       for await (const remote of source.fetch([...wanted], MAX_SOURCE)) {
         if (!wanted.has(remote.uid)) continue
-        const stored = await toStored(remote, box, source.gmail, startingOver ? { ...options, ruling: undefined } : options, holdFrom)
+        const stored = await toStored(remote, box, source.gmail, startingOver ? { ...options, ruling: undefined, screens: undefined } : options, holdFrom)
         goOn(options)
         const id = store.addMail(stored)
         added++

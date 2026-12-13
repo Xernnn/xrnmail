@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react'
 import {
-  AlarmClockOff, BookmarkPlus, Check, CheckSquare, Clock, CloudOff, Eraser, Filter, Flag, FolderInput, History, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Search as SearchIcon, SearchX,
-  Pencil, SlidersHorizontal, Tag, Trash2, Undo2, Volume2, VolumeX, X
+  AlarmClockOff, BellOff, BellRing, BookmarkPlus, Check, CheckSquare, Clock, CloudOff, Eraser, Filter, Flag, FolderInput, History, Inbox, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Search as SearchIcon, SearchX,
+  Pencil, PenLine, SlidersHorizontal, Tag, Trash2, Undo2, UserCheck, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
   allInboxesUnread, IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type Rsvp, type Settings, type Subscription,
@@ -21,8 +21,10 @@ import { soloFrom } from '@shared/solo'
 import { COMPLETIONS } from '@shared/query'
 import { Welcome } from './Setup'
 import { landedWords, LatestSummary, ScheduleDialog, SummaryBar, SummaryNotice } from './Summary'
-import { NewFolderDialog, SavedSearchDialog } from './Labels'
-import { ASSISTANT, labelsOf, Sidebar, THREADS, type View } from './Sidebar'
+import { NewFolderDialog, RenameDialog, SavedSearchDialog, type Renaming } from './Labels'
+import { ASSISTANT, labelsOf, NO_NAMES, Sidebar, THREADS, type Names, type View } from './Sidebar'
+import { bySender, NewSenderHead, NewSendersNotice, senderCount, senderKey as waitingFrom, waitingSenders } from './NewSenders'
+import { folderKey, folderNicknameOf, nicknameOf, withNickname } from '@shared/nicknames'
 
 const TAKES_AWAY = ['archive', 'trash', 'spam', 'forever', 'move']
 
@@ -73,15 +75,16 @@ const SWIPES: Record<Exclude<SwipeAction, 'none' | 'snooze' | 'read' | 'star'>, 
 const TITLES: Record<string, string> = {
   today: 'Today', starred: 'Flagged', pinned: 'Pinned', unread: 'Unread', snoozed: 'Snoozed', reminders: 'Reminders', attachments: 'Attachments', spam: 'Spam', all: 'All Mail',
   drafts: 'Drafts', sent: 'Sent', archive: 'Archive', trash: 'Trash', subscriptions: 'Subscriptions', search: 'Search', recent: 'Recently Seen',
-  summary: 'Summary'
+  summary: 'Summary', newSenders: 'New Senders'
 }
 /** With several accounts, these gather every account's. */
 const GATHERED = ['drafts', 'sent', 'archive']
 
-export function titleOf(view: View, many: boolean): string {
-  if (view.kind === 'inbox') return many && !view.account ? 'All Inboxes' : 'Inbox'
+export function titleOf(view: View, many: boolean, names: Names = NO_NAMES): string {
+  // An account's own inbox is named as the sidebar names the account: its nickname, if it has one.
+  if (view.kind === 'inbox') return many && !view.account ? 'All Inboxes' : (view.account && nicknameOf(names, view.account)) || 'Inbox'
   if (view.kind === 'assistant') return ASSISTANT.find(([section]) => section === view.section)?.[1] ?? 'Assistant'
-  if (view.kind === 'label') return view.label.split('/').at(-1) ?? view.label
+  if (view.kind === 'label') return folderNicknameOf(names, view.account, view.label) ?? view.label.split('/').at(-1) ?? view.label
   const title = TITLES[view.kind] ?? ''
   return many && GATHERED.includes(view.kind) && !('account' in view && view.account) ? `All ${title}` : title
 }
@@ -144,7 +147,7 @@ export function App(): ReactNode {
   const [findAsked, setFindAsked] = useState(0)
   const [bulkSnooze, setBulkSnooze] = useState(false)
   /** Snooze's times beside a row, for it or for the selection it's in. */
-  const [rowSnooze, setRowSnooze] = useState<{ refs: ThreadRef[]; x: number; y: number; up: boolean } | null>(null)
+  const [rowSnooze, setRowSnooze] = useState<{ refs: ThreadRef[]; x: number; y: number; up: boolean; remind?: boolean } | null>(null)
   /** The bar under a selection's ⋮, and the labels or folders it leads to. */
   const [bulkMenu, setBulkMenu] = useState<'more' | 'file' | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
@@ -155,6 +158,8 @@ export function App(): ReactNode {
   const [editingMenu, setEditingMenu] = useState(false)
   /** Edit Menu's New Label… or New Folder…, for the account it was asked from. */
   const [newFolder, setNewFolder] = useState<string | null>(null)
+  /** An account or a folder whose nickname is being changed. */
+  const [renaming, setRenaming] = useState<Renaming | null>(null)
   /** A search being saved to the sidebar, or one saved being changed. */
   const [savingSearch, setSavingSearch] = useState<{ search: SavedSearch; isNew: boolean } | null>(null)
   /** The first sender going into the Summary asks when it should land. */
@@ -304,7 +309,8 @@ export function App(): ReactNode {
     ? { kind: 'search', text: search.trim() }
     : split && view.kind === 'inbox' ? { ...view, focus: view.focus ?? 'focused' } : view
   const bins = SOLO ? soloBins : active.kind === 'trash' || active.kind === 'spam'
-  const list = rows ?? []
+  // New senders lists each sender's threads together, under a head with Accept and Block.
+  const list = useMemo(() => (rows === null ? [] : active.kind === 'newSenders' ? bySender(rows) : rows), [rows, active.kind])
 
   // A sender's page reads how they send each time something changes: Delete all, or new mail from them.
   const senderKey = active.kind === 'from' ? `${active.account}/${active.address}` : ''
@@ -530,6 +536,17 @@ export function App(): ReactNode {
     }
   }
 
+  /** Remind me, on any thread: it comes back at [at] unless someone else writes in it first. */
+  const remindThreads = async (refs: ThreadRef[], at: number): Promise<void> => {
+    if (refs.length === 0) return
+    try {
+      await window.mail.remindThreads(refs, at)
+      setToast({ text: `Reminder ${longTime(at)}`, undo: () => window.mail.unremind(refs) })
+    } catch (e) {
+      say(problem(e))
+    }
+  }
+
   const unremind = async (refs: ThreadRef[]): Promise<void> => {
     try {
       await window.mail.unremind(refs)
@@ -727,6 +744,63 @@ export function App(): ReactNode {
     }
   }
 
+  /** What a place in the sidebar can be renamed as: an account (its own inbox) or one of its folders. */
+  const renameable = (target: ListQuery | null | undefined): Renaming | null => {
+    if (!target || !profile) return null
+    if (target.kind === 'inbox' && target.account) {
+      return { key: target.account.toLowerCase(), account: true, real: target.account, nickname: nicknameOf(profile, target.account) ?? '' }
+    }
+    if (target.kind === 'label') {
+      return { key: folderKey(target.account, target.label), account: false, real: target.label, nickname: folderNicknameOf(profile, target.account, target.label) ?? '' }
+    }
+    return null
+  }
+
+  /** A nickname kept, or taken away with a blank one; shared with the phone. */
+  const rename = async (what: Renaming, nickname: string): Promise<void> => {
+    try {
+      const now = await window.mail.settings()
+      await window.mail.saveProfile(what.account
+        ? { accountNicknames: withNickname(now.accountNicknames, what.key, nickname) }
+        : { folderNicknames: withNickname(now.folderNicknames, what.key, nickname) })
+      bump()
+    } catch (e) {
+      say(problem(e))
+    }
+  }
+
+  /** Senders let in from New senders: their mail comes into the inbox, now and from then on. */
+  const acceptSenders = async (addresses: string[]): Promise<void> => {
+    if (addresses.length === 0) return
+    try {
+      await window.mail.editSenders('accepted', addresses, true)
+      say(addresses.length === 1 ? `Accepted ${addresses[0]}` : `Accepted ${addresses.length} senders`)
+      bump()
+    } catch (e) {
+      say(problem(e))
+    }
+  }
+
+  /** Blocked from New senders: Blocked, and what waits from them to Trash. Undo takes both back. */
+  const blockNewSender = async (address: string, rows: ThreadRow[]): Promise<void> => {
+    if (!await ask({ title: `Block ${address}?`, note: 'New mail from them goes straight to Trash.', action: 'Block', danger: true })) return
+    const refs = rows.filter((r) => r.fromAddress.toLowerCase() === address).map((r) => ({ account: r.account, thread: r.thread }))
+    try {
+      await window.mail.block(address)
+      const token = await window.mail.act(refs, { kind: 'trash' }, true)
+      setToast({
+        text: `Blocked ${address}`,
+        undo: async () => {
+          await window.mail.undo(token)
+          await window.mail.editSenders('blocked', [address], false)
+          bump()
+        }
+      })
+    } catch (e) {
+      say(problem(e))
+    }
+  }
+
   /** Blocked from a thread, it's that thread that goes to Trash, whatever else is ticked in the list. */
   const block = async (address: string, refs: ThreadRef[]): Promise<void> => {
     if (!await ask({ title: `Block ${address}?`, note: 'New mail from them goes straight to Trash.', action: 'Block', danger: true })) return
@@ -736,6 +810,20 @@ export function App(): ReactNode {
       return say(problem(e))
     }
     await run(refs, { kind: 'trash' }, `Blocked ${address}`)
+  }
+
+  /** Block @domain: every sender there, as the phone's Block @domain. From the thread's own sender,
+   *  the thread goes to Trash as Block sender's does; from anyone else, only the list changes. */
+  const blockDomain = async (domain: string, on: boolean, refs: ThreadRef[]): Promise<void> => {
+    if (on && refs.length > 0) return block(domain, refs)
+    if (on && !await ask({ title: `Block ${domain}?`, note: 'New mail from them goes straight to Trash.', action: 'Block', danger: true })) return
+    try {
+      await window.mail.editSenders('blocked', [domain], on)
+      say(`${on ? 'Blocked' : 'Unblocked'} ${domain}`)
+      bump()
+    } catch (e) {
+      say(problem(e))
+    }
   }
 
   const clearSender = async (item: Subscription): Promise<void> => {
@@ -922,13 +1010,14 @@ export function App(): ReactNode {
   }
 
   /** Snoozing from a row asks "until when" beside that row: under it, or over it near the foot. */
-  const snoozeRow = (row: ThreadRow, refs: ThreadRef[] = [{ account: row.account, thread: row.thread }]): void => {
+  /** Snooze's times beside a row, or Remind me's with [remind]. */
+  const snoozeRow = (row: ThreadRow, refs: ThreadRef[] = [{ account: row.account, thread: row.thread }], remind = false): void => {
     const shown = [...document.querySelectorAll<HTMLElement>('.threads .thread')]
       .find((element) => element.dataset['account'] === row.account && element.dataset['thread'] === row.thread)
     const box = shown?.getBoundingClientRect()
     if (!box) return
     const up = box.bottom > window.innerHeight / 2
-    setRowSnooze({ refs, x: box.right - 8, y: up ? box.top : box.bottom, up })
+    setRowSnooze({ refs, x: box.right - 8, y: up ? box.top : box.bottom, up, remind })
   }
 
   const swiped = (row: ThreadRow, action: SwipeAction): void => {
@@ -983,6 +1072,8 @@ export function App(): ReactNode {
       'gap',
       { label: 'Archive', icon: Check, run: () => void run(refs, { kind: 'archive' }, 'Archived') },
       { label: 'Snooze', icon: Clock, run: () => snoozeRow(row, refs) },
+      { label: 'Remind me', icon: BellRing, run: () => snoozeRow(row, refs, true) },
+      ...(row.remind ? [{ label: 'Remove reminder', icon: BellOff, run: () => void unremind(refs) }] : []),
       ...(active.kind === 'snoozed' ? [{ label: 'Unsnooze', icon: AlarmClockOff, run: () => void unsnooze(refs) }] : []),
       { label: 'Report spam', icon: OctagonAlert, run: () => void run(refs, { kind: 'spam' }, 'Reported as spam') },
       { label: 'Delete', icon: Trash2, danger: true, run: () => void run(refs, { kind: 'trash' }, 'Moved to Trash') },
@@ -1010,7 +1101,7 @@ export function App(): ReactNode {
       // The composer sits docked over the reader, so the list and the thread go on hearing keys
       // beside it; only what's pressed inside it is its own. A composer of its own is all its window has.
       const writing = Boolean(element.closest?.('.composer')) || SOLO?.kind === 'draft'
-      if (typing || settings || help || writing || question || scheduling || newFolder || savingSearch) {
+      if (typing || settings || help || writing || question || scheduling || newFolder || savingSearch || renaming) {
         waiting.current = null
         if (event.key === 'Escape' && event.target === searchBox.current) {
           setSearch('')
@@ -1223,7 +1314,9 @@ export function App(): ReactNode {
       snooze={(at) => void snooze(open ? [open] : [], at)}
       unsnooze={openSnoozed ? () => void unsnooze(open ? [open] : []) : undefined}
       remind={(message, at) => void remind(message, at)} unremind={() => void unremind(open ? [open] : [])}
+      remindThread={(at) => void remindThreads(open ? [open] : [], at)}
       reply={reply} unsubscribe={(message) => void unsubscribe(message)} block={(address) => void block(address, open ? [open] : [])} say={say}
+      blockDomain={(domain, on, sender) => void blockDomain(domain, on, sender && open ? [open] : [])}
       rsvp={(message, reply) => void answer(message, reply)} setFocus={(address, focused) => void keepSender(address, focused)}
       trust={(address) => void trustImages(address)} straight={(address, on) => void straight(address, on)}
       forever={() => forever(open ? [open] : [])} pin={(on) => void pin(open ? [open] : [], on)} mute={(address, on) => void mute(address, on)}
@@ -1274,6 +1367,12 @@ export function App(): ReactNode {
             if (search) keepSaved(search, savingSearch.isNew)
           }} />
       )}
+      {renaming && (
+        <RenameDialog real={renaming.real} nickname={renaming.nickname} done={(nickname) => {
+          setRenaming(null)
+          if (nickname !== null) void rename(renaming, nickname)
+        }} />
+      )}
       {newFolder && (
         <NewFolderDialog accounts={accounts} account={newFolder} done={(made) => {
           if (made) say(`Made the ${made.kind} ${made.path}`)
@@ -1291,6 +1390,7 @@ export function App(): ReactNode {
         compose={() => void compose({ kind: 'new' })} settings={() => setSettings('general')} drop={dropOn}
         composeKey={profile ? hintFor(profile.keys, profile.keyChanges[profile.keys], 'compose') : 'c'}
         menu={(target, x, y) => setSideMenu({ x, y, target })} newFolder={setNewFolder}
+        names={profile ?? NO_NAMES} newSenders={profile?.newSenders === true}
         choice={profile?.sidebar ?? NO_CHOICE} editing={editingMenu}
         edited={(choice) => {
           setEditingMenu(false)
@@ -1301,7 +1401,7 @@ export function App(): ReactNode {
       <div className="main">
         <header className="band">
           <h1 className="view-title">
-            {active.kind === 'from' ? sender?.name || active.address : active.kind === 'saved' ? savedAt(profile?.sidebar ?? NO_CHOICE, placeOf(active))?.name ?? 'Search' : titleOf(active, many)}
+            {active.kind === 'from' ? sender?.name || active.address : active.kind === 'saved' ? savedAt(profile?.sidebar ?? NO_CHOICE, placeOf(active))?.name ?? 'Search' : titleOf(active, many, profile ?? NO_NAMES)}
           </h1>
           <div className="search">
             <SearchIcon size={16} aria-hidden="true" />
@@ -1402,6 +1502,15 @@ export function App(): ReactNode {
               <div className="strip"><button className="link" onClick={backToSubscriptions}>‹ Subscriptions</button></div>
             ))}
             {active.kind === 'inbox' && active.focus !== 'other' && overview && <SummaryNotice overview={overview} open={() => go({ kind: 'summary' })} />}
+            {active.kind === 'inbox' && !active.account && profile?.newSenders && overview && overview.newSenders > 0 && (
+              <NewSendersNotice count={overview.newSenders} open={() => go({ kind: 'newSenders' })} />
+            )}
+            {active.kind === 'newSenders' && list.length > 0 && (
+              <div className="strip">
+                <span className="muted grow">{senderCount(list)}</span>
+                <button className="link" onClick={() => void acceptSenders(waitingSenders(list))}>Accept all</button>
+              </div>
+            )}
             {active.kind === 'trash' && list.length > 0 && (
               <div className="strip">
                 <span className="muted">{list.length >= limit ? `${list.length}+` : list.length} {list.length === 1 ? 'thread' : 'threads'} in Trash</span>
@@ -1429,6 +1538,9 @@ export function App(): ReactNode {
               {!showDrafts && !showSubscriptions && list.map((row, index) => (
                 <Fragment key={keyOf(row)}>
                 {active.kind === 'summary' && row.summaryAt !== null && row.summaryAt !== list[index - 1]?.summaryAt && summaryHead(row.summaryAt)}
+                {active.kind === 'newSenders' && waitingFrom(row) !== (list[index - 1] && waitingFrom(list[index - 1] as ThreadRow)) && (
+                  <NewSenderHead row={row} rows={list} accept={(address) => void acceptSenders([address])} block={(address) => void blockNewSender(address, list)} />
+                )}
                 {row.older && !list[index - 1]?.older && <div className="summary-head older-head"><strong>Older</strong></div>}
                 <Row row={row} many={many} own={own} bins={bins} assistant={active.kind === 'assistant'} snoozed={active.kind === 'snoozed'} reminders={active.kind === 'reminders'}
                   account={accounts.find((a) => a.email === row.account)}
@@ -1456,6 +1568,7 @@ export function App(): ReactNode {
                   : active.kind === 'inbox' && active.focus !== 'other' ? <Empty icon={Check} title="Nothing here" />
                   : active.kind === 'recent' ? <Empty icon={History} title="Nothing seen yet" />
                   : active.kind === 'summary' ? <Empty icon={Newspaper} title="No Summary here" />
+                  : active.kind === 'newSenders' ? <Empty icon={UserCheck} title="No one new" />
                   : <Empty icon={Inbox} title="Nothing here" />
               )}
             </div>
@@ -1545,7 +1658,8 @@ export function App(): ReactNode {
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuFor(menu.row)} close={() => setMenu(null)} />}
       {rowSnooze && (
         <div className="anchor row-snooze" style={{ left: rowSnooze.x, top: rowSnooze.y }}>
-          <TimeMenu title="Snooze until" right up={rowSnooze.up} pick={(at) => void snooze(rowSnooze.refs, at)} close={() => setRowSnooze(null)} />
+          <TimeMenu title={rowSnooze.remind ? 'Remind me' : 'Snooze until'} right up={rowSnooze.up}
+            pick={(at) => void (rowSnooze.remind ? remindThreads(rowSnooze.refs, at) : snooze(rowSnooze.refs, at))} close={() => setRowSnooze(null)} />
         </div>
       )}
       {sideMenu && (
@@ -1554,6 +1668,7 @@ export function App(): ReactNode {
             ...(sideMenu.target ? [{ label: 'Mark all as read', icon: MailOpen, run: () => void markAllRead(sideMenu.target as ListQuery) }] : []),
             ...(sideMenu.target?.kind === 'recent' ? [{ label: 'Clear Recently Seen', icon: Eraser, run: () => void clearRecent() }] : []),
             ...(sideMenu.target?.kind === 'saved' ? savedMenu(sideMenu.target.id) : []),
+            ...(renameable(sideMenu.target) ? [{ label: 'Rename…', icon: PenLine, run: () => setRenaming(renameable(sideMenu.target)) }] : []),
             { label: 'Edit Menu', icon: SlidersHorizontal, run: () => setEditingMenu(true) }
           ]} />
       )}

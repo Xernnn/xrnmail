@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import {
   BellRing, CalendarDays, Check, ChevronDown, ChevronRight, ChevronUp, Clock, DollarSign, EyeOff, FileText, Flag, Folder, GripHorizontal, History, ListChecks, Mail, Mails, Newspaper, OctagonAlert,
-  Paperclip, Pencil, Pin, Plane, RotateCw, Search, Send, Settings as Gear, Tag, Ticket, Trash2, Truck, type LucideIcon
+  Paperclip, Pencil, Pin, Plane, RotateCw, Search, Send, Settings as Gear, Tag, Ticket, Trash2, Truck, UserCheck, type LucideIcon
 } from 'lucide-react'
+import { accountName, folderNicknameOf } from '@shared/nicknames'
 import { arranged, arrangedLabels, cleanSidebar, isSaved, moved, movedLabel, savedAt, shownLabel, siblingsOf, SIDEBAR_GROUPS, type SidebarChoice, type SidebarEntry, type SidebarPlace } from '@shared/sidebar'
 import { allInboxesUnread, type AccountView, type AssistantSection, type Draft, type ListQuery, type Overview, type ThreadRef } from '@shared/types'
 import { ago, mailbox } from './format'
@@ -15,8 +16,23 @@ export const sameView = (a: View, b: View): boolean => JSON.stringify(a) === JSO
 /** What a thread carries when it's dragged. */
 export const THREADS = 'application/x-xrnmail-threads'
 
-const BIGGEST_COUNT = 99
+const BIGGEST_COUNT = 999
 const showCount = (count: number): string => (count > BIGGEST_COUNT ? `${BIGGEST_COUNT}+` : String(count))
+
+/** What accounts and folders are called here: their nicknames, shared with the phone. */
+export interface Names {
+  accountNicknames: Record<string, string>
+  folderNicknames: Record<string, string>
+}
+export const NO_NAMES: Names = { accountNicknames: {}, folderNicknames: {} }
+
+/** The special folders under an account, by the names the phone keys their nicknames with. */
+const SPECIAL_KEYS: Record<string, string> = { drafts: '\\Draft', sent: '\\Sent', all: '\\All', spam: '\\Spam', trash: '\\Trash' }
+
+/** A folder of an account as the sidebar, the band and the menus name it: its nickname, or [real]. */
+export function folderName(names: Names, account: string, label: string, real: string): string {
+  return folderNicknameOf(names, account, label) ?? real
+}
 
 /** Beside an account kept out of All Inboxes, here and in Settings: a glyph, no words. */
 export function OutsideAll(props: { account: AccountView }): ReactNode {
@@ -44,6 +60,7 @@ const ENTRIES: Record<SidebarEntry, { label: string; icon: LucideIcon; target: V
   archive: { label: 'Archive', icon: Check, target: { kind: 'archive' }, gathered: true },
   sent: { label: 'Sent', icon: Send, target: { kind: 'sent' }, gathered: true },
   recent: { label: 'Recently Seen', icon: History, target: { kind: 'recent' } },
+  newSenders: { label: 'New Senders', icon: UserCheck, target: { kind: 'newSenders' } },
   subscriptions: { label: 'Subscriptions', icon: ListChecks, target: { kind: 'subscriptions' } },
   ...Object.fromEntries(ASSISTANT.map(([section, label, icon]) => [section, { label, icon, target: { kind: 'assistant', section } }])) as
     Record<AssistantSection, { label: string; icon: LucideIcon; target: View }>
@@ -118,9 +135,16 @@ export function Sidebar(props: {
   newFolder(account: string): void
   /** The key for a new message in the set in use, beside the menu's own. */
   composeKey?: string
+  /** Nicknames for accounts and folders. */
+  names?: Names
+  /** New senders is on: its entry shows, with how many wait. */
+  newSenders?: boolean
 }): ReactNode {
   const { accounts, overview, view, go, drafts } = props
+  const names = props.names ?? NO_NAMES
   const many = accounts.length > 1
+  /** Entries that are there just now: New Senders only while it's on. */
+  const present = (entry: SidebarPlace): boolean => entry !== 'newSenders' || props.newSenders === true
   const [closed, setClosed] = useState(savedClosed)
   const [draft, setDraft] = useState(() => cleanSidebar(props.choice))
 
@@ -175,7 +199,7 @@ export function Sidebar(props: {
     return target.kind === 'subscriptions' ? view.kind === 'subscriptions' || view.kind === 'from' : sameView(view, target)
   }
 
-  const item = (label: string, target: View, options: { icon?: LucideIcon; count?: number; extra?: string; lead?: ReactNode; mark?: ReactNode } = {}): ReactNode => {
+  const item = (label: string, target: View, options: { icon?: LucideIcon; count?: number; extra?: string; lead?: ReactNode; mark?: ReactNode; pill?: boolean; title?: string } = {}): ReactNode => {
     const Icon = options.icon
     const count = options.count ?? 0
     return (
@@ -188,9 +212,9 @@ export function Sidebar(props: {
         }}>
         {options.lead}
         {Icon && <Icon className="nav-icon" size={16} aria-hidden="true" />}
-        <span className="grow">{label}</span>
+        <span className="grow" title={options.title}>{label}</span>
         {options.mark}
-        {count > 0 && <span className="nav-count">{showCount(count)}</span>}
+        {count > 0 && <span className={options.pill ? 'nav-count pill' : 'nav-count'}>{showCount(count)}</span>}
       </button>
     )
   }
@@ -203,19 +227,25 @@ export function Sidebar(props: {
   const folders = (a: AccountView): ReactNode => {
     const labels = arrangedLabels(labelsOf(a, overview), choice.labels?.[a.email]).filter((row) => !row.hidden)
     const scope = { account: a.email }
+    const special = (kind: keyof typeof SPECIAL_KEYS, real: string): string => folderName(names, a.email, SPECIAL_KEYS[kind] ?? '', real)
+    // Unread threads under each label, as the phone's drawer shows them.
+    const unread = new Map((overview?.labels ?? []).filter((l) => l.account === a.email).map((l) => [l.label, l.unread ?? 0]))
     return (
       <div className="nav-folders">
-        {many && item('Drafts', { kind: 'drafts', ...scope }, { icon: FileText, count: drafts.filter((d) => d.account === a.email).length })}
-        {many && item('Sent', { kind: 'sent', ...scope }, { icon: Send })}
-        {item('All Mail', many ? { kind: 'all', ...scope } : { kind: 'all' }, { icon: Mails })}
-        {many && item('Spam', { kind: 'spam', ...scope }, { icon: OctagonAlert })}
-        {many && item('Trash', { kind: 'trash', ...scope }, { icon: Trash2 })}
+        {many && item(special('drafts', 'Drafts'), { kind: 'drafts', ...scope }, { icon: FileText, count: drafts.filter((d) => d.account === a.email).length })}
+        {many && item(special('sent', 'Sent'), { kind: 'sent', ...scope }, { icon: Send })}
+        {item(special('all', 'All Mail'), many ? { kind: 'all', ...scope } : { kind: 'all' }, { icon: Mails })}
+        {many && item(special('spam', 'Spam'), { kind: 'spam', ...scope }, { icon: OctagonAlert })}
+        {many && item(special('trash', 'Trash'), { kind: 'trash', ...scope }, { icon: Trash2 })}
         {labels.length > 0 && <h2 className="nav-head">{a.labels ? 'Labels' : 'Folders'}</h2>}
-        {labels.map((row) => (
-          <div key={row.path} style={{ paddingLeft: row.depth * 14 }}>
-            {item(row.name, { kind: 'label', account: a.email, label: row.path }, { icon: a.labels ? Tag : Folder })}
-          </div>
-        ))}
+        {labels.map((row) => {
+          const nickname = folderNicknameOf(names, a.email, row.path)
+          return (
+            <div key={row.path} style={{ paddingLeft: row.depth * 14 }}>
+              {item(nickname ?? row.name, { kind: 'label', account: a.email, label: row.path }, { icon: a.labels ? Tag : Folder, count: unread.get(row.path), title: nickname ? row.path : undefined })}
+            </div>
+          )
+        })}
       </div>
     )
   }
@@ -231,13 +261,18 @@ export function Sidebar(props: {
       <div className="nav-account" key={a.id}>
         {many ? (
           <div className="nav-account-row">
-            {item(a.email, { kind: 'inbox', account: a.email }, { extra: 'account', count: a.unread, lead: face, mark: <OutsideAll account={a} /> })}
+            {item(accountName(names, a.email), { kind: 'inbox', account: a.email }, { extra: 'account', count: a.unread, lead: face, mark: <OutsideAll account={a} />, pill: true, title: a.email })}
             <button className="nav-fold" aria-expanded={open} aria-label={`Folders of ${a.email}`} onClick={() => toggle(id)}>{arrow}</button>
           </div>
         ) : (
-          <button className="nav-item account" aria-expanded={open} aria-label={`Folders of ${a.email}`} onClick={() => toggle(id)}>
+          <button className="nav-item account" aria-expanded={open} aria-label={`Folders of ${a.email}`} onClick={() => toggle(id)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              props.menu({ kind: 'inbox', account: a.email }, e.clientX, e.clientY)
+            }}>
             {face}
-            <span className="grow">{a.email}</span>
+            <span className="grow" title={a.email}>{accountName(names, a.email)}</span>
             {arrow}
           </button>
         )}
@@ -256,7 +291,7 @@ export function Sidebar(props: {
     return { label: `${many && ENTRIES[entry].gathered ? 'All ' : ''}${ENTRIES[entry].label}`, icon: ENTRIES[entry].icon, target: ENTRIES[entry].target, count: countOf(entry) }
   }
   const countOf = (entry: SidebarEntry): number | undefined =>
-    entry === 'drafts' ? drafts.length : entry === 'today' ? overview?.today : entry === 'spam' ? overview?.spam : entry === 'summary' ? overview?.summary.unread : entry in (overview?.assistant ?? {}) ? overview?.assistant[entry as AssistantSection] : undefined
+    entry === 'newSenders' ? overview?.newSenders : entry === 'drafts' ? drafts.length : entry === 'today' ? overview?.today : entry === 'spam' ? overview?.spam : entry === 'summary' ? overview?.summary.unread : entry in (overview?.assistant ?? {}) ? overview?.assistant[entry as AssistantSection] : undefined
 
   if (props.editing) {
     const toggleEntry = (entry: SidebarPlace): void =>
@@ -277,7 +312,7 @@ export function Sidebar(props: {
             const kind = a.labels ? 'Label' : 'Folder'
             return (
               <Fragment key={a.email}>
-                <h2 className="nav-head">{many ? a.email : a.labels ? 'Labels' : 'Folders'}</h2>
+                <h2 className="nav-head">{many ? accountName(props.names ?? NO_NAMES, a.email) : a.labels ? 'Labels' : 'Folders'}</h2>
                 <ul className="nav-group nav-editing" aria-label={`${a.labels ? 'Labels' : 'Mailboxes'} on ${a.email}`}>
                   {rows.map((row) => {
                     const siblings = siblingsOf(names, mine, row.path)
@@ -302,7 +337,7 @@ export function Sidebar(props: {
                         <label className="grow" title={row.path}>
                           <input type="checkbox" checked={row.shown} onChange={() => setMine(shownLabel(mine, row.path, !row.shown))} aria-label={`Show ${row.path}`} />
                           <Icon className="nav-icon" size={16} aria-hidden="true" />
-                          <span className={row.hidden && row.shown ? 'grow muted' : 'grow'}>{row.name}</span>
+                          <span className={row.hidden && row.shown ? 'grow muted' : 'grow'}>{folderNicknameOf(props.names ?? NO_NAMES, a.email, row.path) ?? row.name}</span>
                         </label>
                         <MoveButtons name={row.path} first={at <= 0} last={at === siblings.length - 1}
                           up={() => setMine(movedLabel(names, mine, row.path, siblings[at - 1] ?? row.path))}
@@ -318,7 +353,7 @@ export function Sidebar(props: {
             )
           })}
           {SIDEBAR_GROUPS.map((group, g) => {
-            const list = arranged(group, draft)
+            const list = arranged(group, draft).filter(present)
             return (
               <Fragment key={g}>
                 {g > 0 && <hr />}
@@ -381,14 +416,14 @@ export function Sidebar(props: {
       <div className="sidebar-scroll">
         <div className="nav-group">
           {item(many ? 'All Inboxes' : 'Inbox', { kind: 'inbox' }, {
-            count: unread, lead: <span className="inbox-mark" aria-hidden="true"><Mail size={12} /></span>
+            count: unread, pill: true, lead: <span className="inbox-mark" aria-hidden="true"><Mail size={12} /></span>
           })}
         </div>
         <hr />
         <div className="nav-group">{accounts.map(account)}</div>
         {accounts.map((a) => a.error && <div className="nav-error" role="alert" key={a.id}>{many ? `${mailbox(a.email)}: ` : ''}{a.error}</div>)}
         {SIDEBAR_GROUPS.map((group, g) => {
-          const shown = arranged(group, choice).filter((entry) => !choice.hidden.includes(entry))
+          const shown = arranged(group, choice).filter((entry) => present(entry) && !choice.hidden.includes(entry))
           return shown.length > 0 && (
             <Fragment key={g}>
               <hr />

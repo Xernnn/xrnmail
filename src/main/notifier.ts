@@ -36,6 +36,8 @@ export interface NoticeDeps {
   /** Whether new mail is shown without a sound just now, the phone being the one in use: false at
    *  once, or an answer that never fails and is never long in coming. Not given, it never is. */
   quiet?(): false | Promise<boolean>
+  /** Inside the quiet hours chosen in Settings: notices come without a sound, as the phone's do. */
+  quietHours?(): boolean
   /** Electron's notice, as there always was: for several messages, or where actions can't be had. */
   plain(count: number, preview: Preview | undefined, open: () => void, quiet: boolean): void
   /** Electron's notice for a Summary that landed. */
@@ -107,6 +109,7 @@ export class Notices {
   /** New mail: one message's notice has Archive and Mark read where the desktop shows them. With [back],
    *  a thread came back from its snooze or its reminder: asked for at this time, so it's never quiet. */
   landed(count: number, preview?: Preview, back = false): void {
+    if (!back && this.deps.quietHours?.()) return this.tell(count, preview, true)
     const quiet = (!back && this.deps.quiet?.()) || false
     if (quiet) void quiet.catch(() => false).then((yes) => this.tell(count, preview, yes))
     else this.tell(count, preview, false)

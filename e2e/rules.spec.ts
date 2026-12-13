@@ -53,7 +53,7 @@ test('a rule made in Settings: Apply now with Undo over the inbox, then new mail
   const arrived = (): string[] | undefined => gmail.mails.find((m) => m.raw.toString().includes('Your receipt'))?.labels
   await expect.poll(arrived, { timeout: 15_000 }).toEqual(['Receipts'])
   await expect(list.getByText('Your receipt')).toHaveCount(0)
-  await page.locator('.sidebar').getByRole('button', { name: 'Receipts', exact: true }).click()
+  await page.locator('.sidebar').getByRole('button', { name: /^Receipts( \d+)?$/ }).click()
   await expect(list.getByText('Your receipt')).toBeVisible()
   await expect(list.getByText('Old receipt')).toHaveCount(0)
 
