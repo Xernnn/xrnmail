@@ -61,7 +61,7 @@ kept on the laptop.
   catches up. Changed in both places, both are kept. See [docs/design.md](docs/design.md#drafts-on-the-server).
 - **Shared with the phone:** Settings, Phone signs in to xrnmail-sync on a home server, with the sync
   password or a device login made for the laptop. Settings both devices follow (batches, the Summary,
-  straight-through, blocked and muted senders, signatures, templates, names and aliases, swipes and
+  straight-through, blocked and muted senders, mail rules, signatures, templates, names and aliases, swipes and
   the rest), each thread's snooze, reminder and pin, and the day's Deliver now go both ways: while
   the window is up a change on the phone shows at once, and from the tray within three minutes.
   Mail itself never goes there. See [docs/design.md](docs/design.md#shared-with-the-phone).
