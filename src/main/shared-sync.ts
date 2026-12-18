@@ -254,15 +254,30 @@ export class Sharing {
 
   constructor(private readonly deps: SharingDeps) {
     this.meta = new StoredMeta(deps.store, deps.now)
+    if (!this.login()) return
+    if (!deps.secrets.pending()) this.open()
+    else void deps.secrets.ready().then(() => this.goOn())
+  }
+
+  /** Takes up the login that is kept, if it can be read. */
+  private open(): void {
     const login = this.login()
-    const secret = login ? deps.secrets.get(SECRET) : null
-    if (login && secret) {
-      try {
-        this.use(login.url, login.user, secret)
-      } catch {
-        // An address saved by an older version that this one won't take: shown as Sign in again.
-      }
+    const secret = login && !this.engine ? this.deps.secrets.get(SECRET) : null
+    if (!login || !secret) return
+    try {
+      this.use(login.url, login.user, secret)
+    } catch {
+      // An address saved by an older version that this one won't take: shown as Sign in again.
     }
+  }
+
+  /** The keyring has answered, after this was made: what waited for it starts. */
+  goOn(): void {
+    if (this.engine || !this.login()) return
+    this.open()
+    if (this.holds.size > 0) this.restartPoll()
+    else void this.check()
+    this.deps.changed()
   }
 
   private login(): { url: string; user: string } | null {
@@ -302,6 +317,7 @@ export class Sharing {
     if (!addressAllowed(url)) throw new Error('Use an https address.')
     const user = rawUser.trim()
     if (!secret || (!isDeviceLogin(secret) && !user)) throw new Error('Fill in the name and password.')
+    await this.deps.secrets.readyForPerson()
     if (!this.deps.secrets.available()) throw new Error('Unlock your system keyring first.')
     // Nothing else syncs meanwhile: the trial starts from no agreed copy, and is the only writer of it.
     this.stopPoll()

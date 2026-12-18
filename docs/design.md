@@ -747,9 +747,15 @@ App passwords are encrypted by the system keyring through `safeStorage`. Linux's
 is a key built into every Chromium, so it counts as no keyring and adding an account is refused. The
 page never receives a password.
 
-A password that's kept but can't be read, because the keyring wasn't open when the app first asked,
-isn't gone. Chromium keeps that first answer until the app quits, so the sidebar asks to unlock the
-keyring and restart, and mail due to go waits. Only a password that isn't kept at all, or that an open
+At a login that doesn't open the keyring, the desktop asks for its password the first time a secret is
+read, and `safeStorage`'s ordinary calls stop the whole app until it's answered. `keyring.ts` has it
+asked through the asynchronous half first, and whatever needs a secret waits for that answer: the window
+opens, kept mail can be read, and each account syncs once the keyring is open.
+
+A password that's kept but can't be read, because that prompt was refused, isn't gone. The sidebar asks
+to unlock the keyring, mail due to go waits, and all of it goes on by itself once anything opens it.
+Sync, or signing in, asks once more. Chromium keeps the answer to that second question until the app
+quits, so a second refusal says to restart. Only a password that isn't kept at all, or that an open
 keyring can't decrypt, asks for the account to be added again.
 
 Mail itself sits in `mail.sqlite` in the app's profile, readable only by this user, and isn't

@@ -445,7 +445,7 @@ function register(service: MailService, avatars: Avatars): void {
     avatars.forget(account)
   })
   handle('signInAgain', (email: unknown, secret: unknown) => service.signInAgain(text(email, 320), text(secret, 500)))
-  handle('syncNow', () => background(service.syncAll()))
+  handle('syncNow', () => background(service.syncNow()))
   handle('overview', () => service.overview())
   handle('list', (query: unknown, limit: unknown) => service.list(listQuery(query), limit === undefined ? undefined : number(limit)))
   handle('unsearched', (search: unknown) => service.unsearched(text(search, 500)))
@@ -1051,7 +1051,7 @@ void app.whenReady().then(() => {
   mail = service
   presence?.start()
   register(service, avatars)
-  Menu.setApplicationMenu(appMenu({ command: tellCommand, sync: () => background(service.syncAll()) }))
+  Menu.setApplicationMenu(appMenu({ command: tellCommand, sync: () => background(service.syncNow()) }))
   setUpSpelling()
   // Tests run many at once, and a tray icon per run would only get in the way.
   if (!test['XRNMAIL_DATA']) {
@@ -1059,7 +1059,7 @@ void app.whenReady().then(() => {
       tray = new AppTray({
         show: showWindow,
         command: tellCommand,
-        sync: () => background(service.syncAll()),
+        sync: () => background(service.syncNow()),
         quit: () => app.quit()
       })
     } catch {

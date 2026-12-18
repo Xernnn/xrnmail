@@ -56,6 +56,8 @@ const SECRET_GONE = 'Add this account again: its password is gone.'
 /** The password is still kept, behind a keyring that wasn't open when the app first asked. The
  *  answer to that first question lasts as long as the app does, hence the restart. */
 const KEYRING_SHUT = 'Unlock your system keyring, then restart xrnmail.'
+/** The same after one refusal: Sync asks for it again, and opening it any other way does as well. */
+const KEYRING_LOCKED = 'Unlock your system keyring, then sync.'
 const SIGN_IN_AGAIN = 'Sign in to this account again.'
 /** Sends and receives the same 25 MB or so on every big service, once it's encoded. */
 const TOO_BIG = 'Mail services take about 18 MB of attachments at most.'
@@ -375,6 +377,10 @@ export function refusedLogin(error: unknown): boolean {
 /** Asked for a connection to an account whose password the server refused: nothing is sent. */
 class LoginRefused extends Error {}
 
+/** The password is kept, behind a keyring that isn't open. */
+const keyringLocked = (error: unknown): boolean =>
+  [KEYRING_SHUT, KEYRING_LOCKED].includes((error as Error | undefined)?.message ?? '')
+
 /** Fixed words: what a server says is never shown, and can't carry anything back to the page. It's
  *  only read for whether a sign-in turned away was busy, which is waited out like a lost connection
  *  and tried again: told "refused this password", people changed a password that was right. */
@@ -384,7 +390,7 @@ export function describeFailure(error: unknown, service = 'the mail server'): st
   if (error instanceof LoginRefused) return error.message
   if (webSignIn(error)) return webWords(service)
   if (refusedLogin(error)) return refusedWords(service)
-  if (e?.message === SECRET_GONE || e?.message === KEYRING_SHUT) return String(e.message)
+  if (e?.message === SECRET_GONE || keyringLocked(error)) return String(e.message)
   if (e?.message?.includes('All Mail') || e?.message?.includes('no folders')) return String(e.message)
   if (e?.message?.includes('read-only')) return String(e.message)
   return unreachable(service)
@@ -545,6 +551,11 @@ export class MailService {
       now: () => this.deps.now(),
       settleMs: deps.shareSettleMs,
       pollSeconds: deps.sharePollSeconds
+    })
+    // A keyring refused at first and opened later: sharing, every account and its watch start again.
+    deps.secrets.onOpened(() => {
+      this.sharing.goOn()
+      background(this.reconnect())
     })
     this.lastTick = deps.now()
     this.group = Math.max(deps.store.lastActionGroup(), deps.now())
@@ -736,16 +747,17 @@ export class MailService {
     this.watch(email)
   }
 
-  private cleanEmail(raw: string): string {
+  private async cleanEmail(raw: string): Promise<string> {
     const email = raw.trim().toLowerCase()
     if (!EMAIL.test(email)) throw new Error("That isn't an email address.")
+    await this.deps.secrets.readyForPerson()
     if (!this.deps.secrets.available()) throw new Error('Unlock your system keyring first.')
     if (this.emails().includes(email)) throw new Error('That account is already here.')
     return email
   }
 
   async addAccount(account: NewAccount): Promise<void> {
-    const email = this.cleanEmail(account.email)
+    const email = await this.cleanEmail(account.email)
     const chosen: Provider = provider(account.provider)
     if (chosen.signIn === 'microsoft') throw new Error('Outlook signs in with Microsoft, not a password.')
     if (!account.secret.trim()) throw new Error('Enter the password.')
@@ -770,6 +782,7 @@ export class MailService {
     const config = this.config(email)
     if (config.signIn === 'microsoft') throw new Error('Outlook signs in with Microsoft, not a password.')
     if (!rawSecret.trim()) throw new Error('Enter the password.')
+    await this.deps.secrets.readyForPerson()
     if (!this.deps.secrets.available()) throw new Error('Unlock your system keyring first.')
     const secret = config.provider === 'other' ? rawSecret : cleanSecret(rawSecret)
     const checked = await this.verify(config, { secret })
@@ -803,7 +816,7 @@ export class MailService {
   async startMicrosoft(rawEmail: string, rawClientId: string): Promise<{ code: string; url: string }> {
     const typed = rawEmail.trim().toLowerCase()
     const again = this.emails().includes(typed) && this.config(typed).signIn === 'microsoft'
-    const email = again ? typed : this.cleanEmail(rawEmail)
+    const email = again ? typed : await this.cleanEmail(rawEmail)
     const clientId = rawClientId.trim() || (again ? this.config(email).clientId || this.settings().microsoftClientId : '')
     if (!/^[0-9a-f-]{36}$/i.test(clientId)) throw new Error('That application ID should look like 00000000-0000-0000-0000-000000000000.')
     let code: DeviceCode
@@ -881,8 +894,10 @@ export class MailService {
     if (this.isRefused(email)) throw new LoginRefused(this.refusedText(email))
     if (this.waitingForWeb(email)) throw new LoginRefused(webWords(this.serviceName(email)))
     const key = `account:${email}`
-    const secret = this.deps.secrets.get(key)
-    if (!secret) throw new Error(this.deps.secrets.has(key) && !this.deps.secrets.available() ? KEYRING_SHUT : SECRET_GONE)
+    const { secrets } = this.deps
+    await secrets.ready()
+    const secret = secrets.get(key)
+    if (!secret) throw new Error(!secrets.has(key) || secrets.available() ? SECRET_GONE : secrets.shut() ? KEYRING_SHUT : KEYRING_LOCKED)
     const config = this.config(email)
     if (config.signIn !== 'microsoft') return { secret }
     const held = this.tokens.get(email)
@@ -982,6 +997,12 @@ export class MailService {
 
   async syncAll(): Promise<void> {
     await Promise.all([...this.emails().map((email) => this.syncOne(email)), this.sharing.check()])
+  }
+
+  /** The person asked: a keyring they refused at first is asked for again. */
+  async syncNow(): Promise<void> {
+    if (this.emails().length > 0) await this.deps.secrets.readyForPerson()
+    await this.syncAll()
   }
 
   /** After waking from sleep, or when the network changes: every connection may be dead, so each
@@ -2637,7 +2658,7 @@ export class MailService {
       // needs the person. A password the server refused waits for Sign in again, and says so.
       const gone = (e as Error).message === SECRET_GONE || e instanceof SignInExpired
       const waiting = e instanceof LoginRefused ? e.message
-        : (e as Error).message === KEYRING_SHUT ? 'Waiting for the system keyring.' : 'Waiting for a connection.'
+        : keyringLocked(e) ? 'Waiting for the system keyring.' : 'Waiting for a connection.'
       this.store.saveDraft(gone
         ? { ...draft, state: 'failed', sendAt: null, error: describeFailure(e) }
         : { ...draft, state: 'queued', sendAt: this.deps.now() + RETRY_MS, error: waiting })
@@ -3070,6 +3091,7 @@ export class MailService {
     const url = rawUrl.trim().replace(/\/+$/, '')
     if (!isSafeHubUrl(url)) throw new Error('Use an https address.')
     if (!user.trim() || !secret) throw new Error('Fill in the name and password.')
+    await this.deps.secrets.readyForPerson()
     const ok = await this.postToHub(url, user.trim(), secret, 'state.connected', 0)
     if (!ok) throw new Error("xrnhub didn't accept that.")
     this.deps.secrets.set(HUB_SECRET, secret)
@@ -3094,6 +3116,7 @@ export class MailService {
 
   private async report(kind: string, value: number): Promise<void> {
     const { hub } = this.settings()
+    if (hub.connected) await this.deps.secrets.ready()
     const secret = hub.connected ? this.deps.secrets.get(HUB_SECRET) : null
     if (!secret) return
     this.lastHeld = this.store.heldCount(this.deps.now())
