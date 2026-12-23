@@ -175,6 +175,35 @@ test('all of a message\'s files are saved into one folder', async () => {
   expect(['list.txt', 'list (2).txt'].map((name) => readFileSync(join(folder, name), 'utf8').trim())).toEqual(['one', 'two'])
 })
 
+test('Send again opens a sent message as a new one', async () => {
+  run = await launch()
+  const { page, gmail, smtp } = run
+  gmail.add(rawMail({ subject: 'Timetable', from: `Me <${ME}>`, to: 'ada@example.com', text: 'Here are the times.', attachment: { name: 'times.csv', type: 'text/csv', body: 'a,b' } }), { arrived: earlier(2), labels: ['\\Sent'], flags: ['\\Seen'] })
+  gmail.add(rawMail({ subject: 'Hello', from: 'Ada <ada@example.com>' }), { arrived: earlier(1) })
+  await signIn(run)
+  await undoOff(page)
+  await page.locator('.threads').getByText('Hello').click()
+  await page.getByRole('button', { name: 'Message actions' }).click()
+  await expect(page.getByRole('button', { name: 'View original' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send again' })).toHaveCount(0) // somebody else's
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Sent', exact: true }).click()
+  await page.locator('.threads').getByText('Timetable').click()
+  await page.getByRole('button', { name: 'Message actions' }).click()
+  if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/send-again.png` })
+  await page.getByRole('button', { name: 'Send again' }).click()
+  const box = composer(page)
+  await expect(box.getByLabel('Subject')).toHaveValue('Timetable')
+  await expect(box.getByLabel('Message')).toHaveText('Here are the times.')
+  await expect(box.getByText('times.csv')).toBeVisible()
+  await expect(box.getByText('ada@example.com')).toBeVisible()
+  if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/send-again-open.png` })
+  expect(smtp.sent).toHaveLength(0)
+  await box.getByRole('button', { name: 'Close' }).click() // nothing changed, so nothing is kept
+  await expect(box).toHaveCount(0)
+  expect(await page.evaluate(() => window.mail.drafts())).toEqual([])
+})
+
 test('a template brings its words, and its subject to a message that has none yet', async () => {
   run = await launch()
   const { page } = run

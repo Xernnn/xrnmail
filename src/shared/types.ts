@@ -561,7 +561,8 @@ export type DraftEdit = Pick<Draft, 'account' | 'from' | 'to' | 'cc' | 'bcc' | '
 
 export type DraftStart =
   | { kind: 'new'; account?: string; to?: string; cc?: string; bcc?: string; subject?: string; text?: string }
-  | { kind: 'reply' | 'replyAll' | 'forward'; message: number }
+  /** `again`: a message that was sent, as a new one to change and send. */
+  | { kind: 'reply' | 'replyAll' | 'forward' | 'again'; message: number }
 
 /** `done`: the sender took it. `opened`: their page is in the browser. Or a mail to send. */
 export type UnsubscribeResult = { kind: 'done' | 'opened' } | { kind: 'draft'; draft: Draft }

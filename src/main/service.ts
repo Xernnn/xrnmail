@@ -2281,6 +2281,7 @@ export class MailService {
     }
     const message = this.store.message(start.message, this.deps.now())
     if (!message) throw new Error("That message isn't here any more.")
+    if (start.kind === 'again') return this.offered(await this.sendAgain(message))
     const about = { account: message.account, thread: message.thread }
     if (start.kind === 'forward') {
       const id = this.store.addDraft({
@@ -2304,6 +2305,30 @@ export class MailService {
       inReplyTo: message.messageId,
       references: `${message.references} ${message.messageId}`.trim()
     })))
+  }
+
+  /** A message that was sent, as a new draft: who it went to, its words, its files and its pictures,
+   *  read from the whole of it as a draft from the server is. It's a message of its own, with an ID
+   *  of its own once it goes, and in a thread only if what was sent was an answer in one. It waits in
+   *  the composer: nothing here sends it. */
+  private async sendAgain(message: MessageDetail): Promise<Draft> {
+    const own = this.ownAddresses(message.account)
+    if (!wasSent(message.labels) || !own.includes(message.from.address.toLowerCase())) throw new Error("That isn't a message you sent.")
+    const { bytes } = await this.original(message.id)
+    const parsed = await parseDraft(bytes)
+    if ([...parsed.files, ...parsed.pictures].reduce((sum, file) => sum + file.content.length, 0) > MAX_DRAFT_BYTES) throw new Error(TOO_BIG)
+    if (!this.emails().includes(message.account)) throw new Error('That account is gone.')
+    if (!parsed.inReplyTo) parsed.references = ''
+    // Signed as it was: with the signature at its end, or with none if it had none of yours.
+    const { signatures } = this.settings()
+    const bare = importedDraft(parsed, message.account, own, []).text
+    const signed = signatures.find((s) => importedDraft(parsed, message.account, own, s.text).text !== bare)
+    const id = this.keepImported(message.account, parsed, undefined, this.deps.now(), own, signed ? [signed.text] : [])
+    this.store.saveDraft({
+      ...this.draftOrThrow(id), signature: signed?.id ?? '',
+      ...(parsed.inReplyTo ? { about: { account: message.account, thread: message.thread } } : {})
+    })
+    return this.draftOrThrow(id)
   }
 
   private draftOrThrow(id: number): Draft {
@@ -2615,8 +2640,8 @@ export class MailService {
     }
   }
 
-  private keepImported(email: string, parsed: Awaited<ReturnType<typeof parseDraft>>, copy: DraftCopy, saved: number,
-    own: string[], signature: string[]): void {
+  private keepImported(email: string, parsed: Awaited<ReturnType<typeof parseDraft>>, copy: DraftCopy | undefined, saved: number,
+    own: string[], signature: string[]): number {
     const { pictures, ...imported } = importedDraft(parsed, email, own, signature)
     const id = this.store.addDraft({ account: email, ...imported, files: [], updated: saved }, copy)
     const files = [
@@ -2626,6 +2651,7 @@ export class MailService {
         .map((picture) => ({ ...this.deps.files.fromBytes(id, safeFileName(picture.name), picture.type, picture.content), cid: picture.cid }))
     ]
     if (files.length > 0) this.store.saveDraft({ ...this.draftOrThrow(id), files })
+    return id
   }
 
   /** [size] is what the file is expected to add, so one that's too big is refused before it's copied. */

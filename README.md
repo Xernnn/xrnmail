@@ -49,7 +49,9 @@ kept on the laptop.
   template can have a subject, which it gives a message that has none yet. A picture (PNG, JPEG, GIF or
   WebP) pasted or dropped goes into the words where the caret is, and is sent as a part of the message
   the words name, as mail apps send them; any other file is attached. Words that say a file is
-  attached ("attached", "đính kèm") with none there are asked about once before they go. A forward or a reply keeps the
+  attached ("attached", "đính kèm") with none there are asked about once before they go. Send again, in
+  a sent message's menu, opens it as a new one, filled in, to change and send; its words come back as
+  plain text. A forward or a reply keeps the
   pictures of what it quotes in its words the same way. Replying starts from the buttons at the foot of
   a thread, in the composer, or the one beside each message, which replies to everyone on it if
   Settings, General say so. A reply quotes the message it answers, unless Settings, General say not to;

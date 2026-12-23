@@ -679,6 +679,7 @@ export function App(): ReactNode {
     announce(id, when, scheduled, archived?.undo)
   }
 
+  const again = useCallback((message: number) => void compose({ kind: 'again', message }), [compose])
   const reply = useCallback((kind: ReplyKind, message: number) => void compose({ kind, message }), [compose])
 
   /** The straight-through list from the reader: one address on or off, and the rest as they are by
@@ -1320,7 +1321,7 @@ export function App(): ReactNode {
       unsnooze={openSnoozed ? () => void unsnooze(open ? [open] : []) : undefined}
       remind={(message, at) => void remind(message, at)} unremind={() => void unremind(open ? [open] : [])}
       remindThread={(at) => void remindThreads(open ? [open] : [], at)}
-      reply={reply} unsubscribe={(message) => void unsubscribe(message)} block={(address) => void block(address, open ? [open] : [])} say={say}
+      reply={reply} again={again} unsubscribe={(message) => void unsubscribe(message)} block={(address) => void block(address, open ? [open] : [])} say={say}
       blockDomain={(domain, on, sender) => void blockDomain(domain, on, sender && open ? [open] : [])}
       rsvp={(message, reply) => void answer(message, reply)} setFocus={(address, focused) => void keepSender(address, focused)}
       trust={(address) => void trustImages(address)} straight={(address, on) => void straight(address, on)}

@@ -376,7 +376,7 @@ function draftEdit(value: unknown): DraftEdit {
 
 function draftStart(value: unknown): DraftStart {
   const d = (value ?? {}) as Record<string, unknown>
-  if (d['kind'] === 'reply' || d['kind'] === 'replyAll' || d['kind'] === 'forward') return { kind: d['kind'], message: number(d['message']) }
+  if (d['kind'] === 'reply' || d['kind'] === 'replyAll' || d['kind'] === 'forward' || d['kind'] === 'again') return { kind: d['kind'], message: number(d['message']) }
   if (d['kind'] !== 'new') throw new Error('Bad request')
   const optional = (key: string): string | undefined => (d[key] === undefined ? undefined : text(d[key]))
   return { kind: 'new', account: optional('account'), to: optional('to'), subject: optional('subject'), text: optional('text') }
