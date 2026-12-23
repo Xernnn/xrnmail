@@ -241,6 +241,19 @@ describe('a day of batches', () => {
     expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ subject: 'Your verification code' })]])
   })
 
+  // The clock ticks every few seconds, and a sync the server called for can be done before the next one.
+  it('mail that never waited is told of even when it came after the last tick, and once', async () => {
+    gmail.add(rawMail({ subject: 'Your verification code', text: CODE }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 30) - 1_000
+    await service.tick()
+    clock = at(10, 30) + 1_000
+    await service.syncAll()
+    expect(landed).toHaveBeenCalledTimes(1)
+    clock += 1_000
+    await service.tick()
+    expect(landed).toHaveBeenCalledTimes(1)
+  })
+
   it('a new timetable never puts a code back to waiting', async () => {
     await arriveCode(10, 30)
     service.saveBatch({ ...service.settings().batch, times: ['15:00'] })

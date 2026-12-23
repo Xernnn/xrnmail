@@ -1271,7 +1271,10 @@ export class MailService {
           if (ruled && (ruled.quiet || !left)) return
           const labels = left?.labels ?? mail.labels
           const seen = left?.seen ?? mail.seen
-          if (!isVip(mail.from.address, current.muted) && this.worthTelling(labels, mail.from.address, seen, email, mail.focused) && mail.releaseAt <= this.lastTick) {
+          // Mail that waited and has landed since the last tick is the next tick's to tell of. Mail that
+          // never waited is no tick's, however lately it came.
+          const mine = mail.releaseAt <= mail.arrived || mail.releaseAt <= this.lastTick
+          if (!isVip(mail.from.address, current.muted) && this.worthTelling(labels, mail.from.address, seen, email, mail.focused) && mine) {
             if (mail.summary) summed.push(mail.from.name || mail.from.address)
             else {
               fresh++
