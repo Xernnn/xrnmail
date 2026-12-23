@@ -124,3 +124,55 @@ export const docx = (extra: ZipFile[] = []): Buffer => zip([
   { name: 'word/document.xml', data: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${WORD}"><w:body><w:p><w:r><w:t>Minutes</w:t></w:r></w:p></w:body></w:document>` },
   ...extra
 ])
+
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const LINKS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+
+/** A Word document of the paragraphs given, each its XML inside <w:p>. */
+export const wordFile = (paragraphs: string[], extra: ZipFile[] = [], relationships = ''): Buffer => {
+  const types = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="html" ContentType="text/html"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+  const root = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${LINKS}/officeDocument" Target="word/document.xml"/></Relationships>`
+  return zip([
+    { name: '[Content_Types].xml', data: types },
+    { name: '_rels/.rels', data: root },
+    { name: 'word/_rels/document.xml.rels', data: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships}</Relationships>` },
+    {
+      name: 'word/document.xml',
+      data: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${WORD}" xmlns:r="${LINKS}"><w:body>${paragraphs.map((p) => `<w:p>${p}</w:p>`).join('')}` +
+        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>'
+    },
+    ...extra
+  ])
+}
+
+/** A workbook of two sheets: made-up sums with a heading, a date, money and a merged cell, then [rows] numbered lines. */
+export const xlsx = (rows = 3): Buffer => {
+  const text = (ref: string, words: string, style = 0): string => `<c r="${ref}" s="${style}" t="inlineStr"><is><t>${words}</t></is></c>`
+  const number = (ref: string, value: number, style = 0): string => `<c r="${ref}" s="${style}"><v>${value}</v></c>`
+  const sums = `<row r="1">${text('A1', 'Trip costs', 1)}</row><row r="2">${text('A2', 'What', 1)}${text('B2', 'When', 1)}${text('C2', 'Cost', 1)}</row>` +
+    `<row r="3"><c r="A3" t="s"><v>0</v></c>${number('B3', 46361, 2)}${number('C3', 1234.5, 3)}</row><row r="5">${text('A5', 'Total')}${number('C5', 0.256, 4)}</row>`
+  const lines = Array.from({ length: rows }, (_, i) => `<row r="${i + 1}">${number(`A${i + 1}`, i + 1)}${text(`B${i + 1}`, `Line ${i + 1}`)}</row>`).join('')
+  const sheet = (data: string, more = ''): string => `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="${MAIN}"><cols><col min="1" max="1" width="24"/></cols><sheetData>${data}</sheetData>${more}</worksheet>`
+  return zip([
+    {
+      name: '[Content_Types].xml',
+      data: '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'
+    },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="${MAIN}" xmlns:r="${LINKS}"><sheets><sheet name="Costs" sheetId="1" r:id="rId1"/><sheet name="Lines" sheetId="2" r:id="rId2"/></sheets></workbook>` },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      data: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${LINKS}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${LINKS}/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`
+    },
+    { name: 'xl/sharedStrings.xml', data: `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="${MAIN}"><si><r><t>Train </t></r><r><t>tickets</t></r></si></sst>` },
+    {
+      name: 'xl/styles.xml',
+      data: `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="${MAIN}"><numFmts><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts><font/><font><b/><color rgb="FFFFFFFF"/></font></fonts>` +
+        '<fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E79"/></patternFill></fill></fills>' +
+        '<cellXfs><xf/><xf fontId="1" fillId="2"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="10"/></cellXfs></styleSheet>'
+    },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet(sums, '<mergeCells><mergeCell ref="A1:C1"/></mergeCells>') },
+    { name: 'xl/worksheets/sheet2.xml', data: sheet(lines) }
+  ])
+}

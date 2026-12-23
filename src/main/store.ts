@@ -59,6 +59,17 @@ export interface StoredMail {
   screened?: boolean
 }
 
+/** A message with files on it: where it is, and how big it is whole. */
+export interface MailWithFiles {
+  id: number
+  account: string
+  box: string
+  uid: number
+  messageId: string
+  arrived: number
+  size: number
+}
+
 /** A rule said to announce nothing of it. */
 export const RULE_QUIET = 1
 /** A rule held it for the Summary. */
@@ -1139,6 +1150,27 @@ export class Store {
   filesCut(ids: number[]): number[] {
     return this.all('SELECT id FROM messages WHERE files_cut = 1 AND id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))
       .map((r) => Number(r['id']))
+  }
+
+  /** Every message with files on it, newest first, as what keeps the files needs to know it. Not
+   *  mail in Trash or Spam. */
+  withFiles(): MailWithFiles[] {
+    return this.all(
+      `SELECT id, account, box, uid, message_id, arrived, size FROM messages
+       WHERE (has_attachment = 1 OR files_cut = 1) AND bin = 0 ORDER BY arrived DESC`
+    ).map((r) => ({
+      id: Number(r['id']), account: String(r['account']), box: String(r['box']), uid: Number(r['uid']),
+      messageId: String(r['message_id']), arrived: Number(r['arrived']), size: Number(r['size'])
+    }))
+  }
+
+  /** One of those, by its number, wherever it is; null when it's gone. */
+  fileMail(id: number): MailWithFiles | null {
+    const r = this.one('SELECT account, box, uid, message_id, arrived, size FROM messages WHERE id = ?', id)
+    return r ? {
+      id, account: String(r['account']), box: String(r['box']), uid: Number(r['uid']),
+      messageId: String(r['message_id']), arrived: Number(r['arrived']), size: Number(r['size'])
+    } : null
   }
 
   /** The list of files as the whole message has it, in place of one made from a cut copy. */

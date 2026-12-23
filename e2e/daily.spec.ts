@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { rawMail } from '../tests/fake-gmail'
-import { jar, pagePdf, pdf, png } from '../tests/files'
-import { later, launch, ME, signIn, type Running } from './app'
+import { jar, pagePdf, pdf, png, wordFile, xlsx, zip } from '../tests/files'
+import { later, launch, ME, signIn, syncAndSettle, type Running } from './app'
 import { png as photo } from './pictures'
 
 const LONG = { timeout: 15_000 }
@@ -1923,7 +1923,7 @@ test('flags and labels reach Gmail', async () => {
 test('attachments: saved exactly, opened only when safe', async () => {
   run = await launch()
   const { page, gmail } = run
-  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: pdf() }, attachments: [{ name: 'notes.txt', type: 'text/plain', body: 'step one' }] }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: pdf() }, attachments: [{ name: 'notes.zip', type: 'application/zip', body: zip([{ name: 'a.txt', data: 'step one' }]) }] }), { arrived: earlier(5) })
   gmail.add(rawMail({ subject: 'Trap', attachment: { name: 'totally-a-photo.desktop', type: 'application/x-desktop', body: '[Desktop Entry]\nExec=rm -rf ~' } }), { arrived: earlier(4) })
   // A Java program named as a PDF: xdg-open goes by the bytes, and would run it with java -jar.
   gmail.add(rawMail({ subject: 'Bill', attachment: { name: 'invoice.pdf', type: 'application/pdf', body: jar() } }), { arrived: earlier(3) })
@@ -1932,7 +1932,7 @@ test('attachments: saved exactly, opened only when safe', async () => {
   await page.getByRole('button', { name: 'Save report.pdf' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   expect(readFileSync(run.savedTo).equals(pdf())).toBe(true)
-  await page.getByRole('button', { name: /^notes\.txt/ }).click()
+  await page.getByRole('button', { name: /^notes\.zip/ }).click()
   await expect.poll(run.openedFiles).toHaveLength(1)
   await page.locator('.threads').getByText('Bill', { exact: true }).click()
   await page.getByRole('button', { name: /^invoice\.pdf/ }).click()
@@ -1958,14 +1958,23 @@ const looking = (run: Running): Promise<{ url: string; partition: boolean }[]> =
   webContents.getAllWebContents().filter((c) => c.getURL().startsWith('xrnlook:'))
     .map((c) => ({ url: c.getURL(), partition: c.session !== session.defaultSession && c.session.storagePath === null })))
 
-/** The look window's two pages, its bar and the file under it, once both are there. */
-async function lookWindow(run: Running): Promise<{ bar: Page; view: Page }> {
-  await expect.poll(() => run.app.windows().filter((w) => w.url().includes('solo=look') || w.url().startsWith('xrnlook:')).length).toBe(2)
-  const pages = run.app.windows()
-  return { bar: pages.find((w) => w.url().includes('solo=look')) as Page, view: pages.find((w) => w.url().startsWith('xrnlook:')) as Page }
+/** The page of the file being looked at, once it's there. */
+async function looked(run: Running): Promise<Page> {
+  await expect.poll(() => run.app.windows().filter((w) => w.url().startsWith('xrnlook:')).length).toBe(1)
+  return run.app.windows().find((w) => w.url().startsWith('xrnlook:')) as Page
 }
 
-test('a PDF or a picture opens in a window of the app\'s, with Save beside it, and reaches nothing', async () => {
+/** Whether the file's view is on show, and where: under the bar, and as wide as the window. */
+const placed = (run: Running): Promise<{ visible: boolean; y: number; whole: boolean } | null> => run.app.evaluate(({ BrowserWindow }) => {
+  const [host] = BrowserWindow.getAllWindows()
+  const view = host?.contentView.children.find((v) => 'webContents' in v && (v as Electron.WebContentsView).webContents.getURL().startsWith('xrnlook:'))
+  if (!host || !view) return null
+  const { x, y, width, height } = view.getBounds()
+  const [w = 0, h = 0] = host.getContentSize()
+  return { visible: view.getVisible(), y, whole: x === 0 && width === w && y + height === h }
+})
+
+test('a PDF or a picture opens over the window, with Save on its bar, and reaches nothing', async () => {
   run = await launch()
   const { page, gmail } = run
   const report = pagePdf(['Exam timetable', 'Room 204, 8:00'])
@@ -1973,11 +1982,15 @@ test('a PDF or a picture opens in a window of the app\'s, with Save beside it, a
   await signIn(run)
   await page.locator('.threads').getByText('Files').click()
   await page.getByRole('button', { name: /^report\.pdf/ }).click()
-  const { bar, view } = await lookWindow(run)
+  const view = await looked(run)
+  const bar = page.getByRole('dialog', { name: 'report.pdf' })
   await expect(bar.locator('.look-bar .file-name')).toHaveText('report.pdf')
   await expect(bar.locator('.look-bar')).toContainText(/\d+ (B|KB)/)
+  await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+  await expect(bar.getByRole('progressbar')).toHaveCount(0)
   expect(await looking(run)).toEqual([{ url: expect.stringMatching(/^xrnlook:\/\/[0-9a-f-]{36}\/report\.pdf$/), partition: true }])
   expect(await run.openedFiles()).toEqual([]) // not handed to another app
+  expect(await run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
 
   // Save writes the file as it came; so does the PDF viewer's own download button.
   await bar.getByRole('button', { name: 'Save' }).click()
@@ -1990,6 +2003,36 @@ test('a PDF or a picture opens in a window of the app\'s, with Save beside it, a
   expect(readFileSync(run.savedTo).equals(report)).toBe(true)
 
   // Whatever the file's page asks for, nothing leaves: no request, no window, no browser, no page.
+  const { tried, hits } = await tryToLeave(run)
+  expect(tried).toBe('refused refused stayed')
+  expect(hits).toBe(0)
+  expect(await run.opened()).toEqual([])
+
+  // Open in another app goes through the same checks as ever. Keys meant for mail do nothing behind
+  // a file, and Esc closes it, with nothing of it left.
+  await bar.getByRole('button', { name: 'Open in another app' }).click()
+  await expect.poll(run.openedFiles).toHaveLength(1)
+  await bar.getByRole('button', { name: 'Close' }).focus()
+  await page.keyboard.press('e')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => looking(run)).toEqual([])
+  await expect(bar).toHaveCount(0)
+  await expect(page.locator('.reader .thread-subject')).toHaveText('Files')
+
+  // A picture the same way, drawn by Chromium. Esc works with the picture itself holding the keys.
+  await page.getByRole('button', { name: /^photo\.png/ }).click()
+  await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+  expect(await looking(run)).toEqual([{ url: expect.stringMatching(/\/photo\.png$/), partition: true }])
+  await run.app.evaluate(({ webContents }) => {
+    const shown = webContents.getAllWebContents().find((c) => c.getURL().startsWith('xrnlook:'))
+    shown?.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  })
+  await expect(page.locator('.look-over')).toHaveCount(0)
+  await expect.poll(() => looking(run)).toEqual([])
+})
+
+/** Has the file's own page try every way out it has, to a server that counts what reaches it. */
+async function tryToLeave(run: Running): Promise<{ tried: string; hits: number }> {
   let hits = 0
   const listener = createServer((_request, response) => { hits += 1; response.end('x') })
   const port = await new Promise<number>((resolve) => listener.listen(0, '127.0.0.1', () => resolve((listener.address() as AddressInfo).port)))
@@ -2005,35 +2048,178 @@ test('a PDF or a picture opens in a window of the app\'s, with Save beside it, a
     return `${fetched} ${direct} ${shown.getURL().startsWith('xrnlook:') ? 'stayed' : 'left'}`
   }, port)
   listener.close()
-  expect(tried).toBe('refused refused stayed')
-  expect(hits).toBe(0)
-  expect(await run.opened()).toEqual([])
+  return { tried, hits }
+}
 
-  // Open in another app goes through the same checks as ever, and Esc closes the window.
-  await bar.getByRole('button', { name: 'Open in another app' }).click()
-  await expect.poll(run.openedFiles).toHaveLength(1)
-  await bar.keyboard.press('Escape').catch(() => undefined) // the window goes before the key comes up
-  await expect.poll(() => looking(run)).toEqual([])
+test('a file being looked at moves to a window of its own, and stays when the first moves on', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'minutes.docx', type: 'application/octet-stream', body: wordFile(['<w:r><w:t>Minutes of Friday</w:t></w:r>']) } }), { arrived: earlier(5) })
+  await signIn(run)
+  await page.locator('.threads').getByText('Files').click()
+  await page.getByRole('button', { name: /^minutes\.docx/ }).click()
+  await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+  await page.locator('.look-over').getByRole('button', { name: 'Open in a window' }).click()
+  await expect(page.locator('.look-over')).toHaveCount(0)
+  await expect.poll(() => run.app.windows().some((w) => w.url().includes('solo=look'))).toBe(true)
+  const own = run.app.windows().find((w) => w.url().includes('solo=look')) as Page
+  await expect(own.locator('.look-bar .file-name')).toHaveText('minutes.docx')
+  await expect((await looked(run)).getByText('Minutes of Friday')).toBeVisible()
+  await own.keyboard.press('Escape').catch(() => undefined) // the window goes before the key comes up
   await expect.poll(() => run.app.windows().length).toBe(1)
+  expect(await looking(run)).toEqual([])
+})
 
-  // A picture the same way, drawn by Chromium.
-  await page.getByRole('button', { name: /^photo\.png/ }).click()
-  const picture = await lookWindow(run)
-  await expect(picture.bar.locator('.look-bar .file-name')).toHaveText('photo.png')
-  expect(await looking(run)).toEqual([{ url: expect.stringMatching(/\/photo\.png$/), partition: true }])
+// Nothing on the laptop opened a Word file or a workbook, so pressing one only said so.
+test('a Word document, a workbook, a table and text are drawn in the app, and what a document hides in it does nothing', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  const link = '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="javascript:document.title=\'ran\'" TargetMode="External"/>' +
+    '<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="chunk.html"/>'
+  const document = wordFile([
+    '<w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>Minutes</w:t></w:r>',
+    '<w:r><w:t>&lt;img src=x onerror="document.title=1"&gt; stays words</w:t></w:r>',
+    '<w:hyperlink r:id="rId9"><w:r><w:t>Press me</w:t></w:r></w:hyperlink>'
+  ], [{ name: 'word/chunk.html', data: '<script>top.document.title = "ran"</script>hidden page' }], link)
+  gmail.add(rawMail({
+    subject: 'Papers',
+    attachment: { name: 'minutes.docx', type: 'application/octet-stream', body: document },
+    attachments: [
+      { name: 'costs.xlsx', type: 'application/octet-stream', body: xlsx(450) },
+      { name: 'list.csv', type: 'text/csv', body: 'What,Cost\n"Tea, green",4.50\n' },
+      { name: 'notes.txt', type: 'text/plain', body: 'step one\nstep two' }
+    ]
+  }), { arrived: earlier(5) })
+  await signIn(run)
+  await page.locator('.threads').getByText('Papers').click()
+  const open = async (name: string): Promise<Page> => {
+    await page.getByRole('list', { name: 'Attachments' }).getByRole('button', { name: new RegExp(`^${name.replace('.', '\\.')}`) }).click()
+    await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+    return looked(run)
+  }
+  const close = async (): Promise<void> => {
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect.poll(() => looking(run)).toEqual([])
+  }
+
+  const word = await open('minutes.docx')
+  await expect(word.getByText('Minutes', { exact: true })).toHaveCSS('font-weight', '700')
+  await expect(word.getByText('onerror="document.title=1"> stays words')).toBeVisible()
+  await expect(word.locator('img, iframe, script:not([src])')).toHaveCount(0)
+  await word.getByText('Press me').click()
+  expect(await word.title()).toBe('drawn')
+  const { tried, hits } = await tryToLeave(run)
+  expect([tried, hits]).toEqual(['refused refused stayed', 0])
+  expect(await run.opened()).toEqual([])
+  await close()
+
+  const book = await open('costs.xlsx')
+  const cells = book.locator('.grid td')
+  await expect(book.locator('.grid td').first()).toHaveText('Trip costs')
+  await expect(cells.first()).toHaveAttribute('colspan', '3')
+  await expect(cells.first()).toHaveCSS('background-color', 'rgb(31, 78, 121)')
+  for (const text of ['Train tickets', '2026-12-05', '$1,234.50', '25.60%']) await expect(book.getByRole('cell', { name: text, exact: true })).toBeVisible()
+  await book.getByRole('button', { name: 'Lines' }).click()
+  await expect(book.getByRole('cell', { name: 'Line 1', exact: true })).toBeVisible()
+  await expect(book.getByRole('cell', { name: 'Line 450', exact: true })).toHaveCount(0) // drawn as it's scrolled to
+  await book.locator('.grid').evaluate(async (grid) => {
+    for (let i = 0; i < 8; i++) {
+      grid.scrollTop = grid.scrollHeight
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    }
+  })
+  await expect(book.getByRole('cell', { name: 'Line 450', exact: true })).toBeVisible()
+  await close()
+
+  const table = await open('list.csv')
+  await expect(table.getByRole('cell', { name: 'Tea, green', exact: true })).toBeVisible()
+  await close()
+  const text = await open('notes.txt')
+  await expect(text.locator('pre')).toHaveText('step one\nstep two')
+  await close()
+  expect(await run.openedFiles()).toEqual([])
+})
+
+test('a file on its way shows how much of it has come, and one that\'s here is up at once', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  // Past what's kept whole as it arrives, so it's fetched when its thread is opened.
+  const body = Buffer.concat([pagePdf(['Scanned pages']), Buffer.alloc(5 * 1024 * 1024, '%')])
+  await signIn(run)
+  gmail.options.trickle = { bytes: 120_000, ms: 40 }
+  gmail.add(rawMail({ subject: 'Scans', attachment: { name: 'scans.pdf', type: 'application/pdf', body } }), { arrived: earlier(1) })
+  await syncAndSettle(page)
+  await page.locator('.threads').getByText('Scans', { exact: true }).click()
+  await page.getByRole('button', { name: /^scans\.pdf/ }).click()
+  const progress = page.getByRole('progressbar', { name: 'Loading scans.pdf' })
+  await expect(progress).toBeVisible()
+  const share = async (): Promise<number> => Number(await progress.getAttribute('aria-valuenow').catch(() => null) ?? 0)
+  await expect.poll(share).toBeGreaterThan(5)
+  const first = await share()
+  await expect(progress).toContainText(/^\d+%$/)
+  await expect.poll(share).toBeGreaterThan(first)
+  await expect.poll(() => placed(run), { timeout: 20_000 }).toEqual({ visible: true, y: 52, whole: true })
+  await expect(progress).toHaveCount(0)
+
+  // Closed and opened again, from the laptop: nothing is asked of the server.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.look-over')).toHaveCount(0)
+  const asked = gmail.commands.length
+  await page.getByRole('button', { name: /^scans\.pdf/ }).click()
+  await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+  expect(gmail.commands.slice(asked).filter((c) => /BODY/.test(c))).toEqual([])
+})
+
+test('a file being saved or opened elsewhere says so on its card, and a file closed while it comes stays closed', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  const files = [{ name: 'scans.pdf', type: 'application/pdf', body: Buffer.concat([pdf(), Buffer.alloc(5 * 1024 * 1024, '%')]) }, { name: 'all.zip', type: 'application/zip', body: zip([{ name: 'a.txt', data: 'x' }]) }]
+  await signIn(run)
+  gmail.options.trickle = { bytes: 120_000, ms: 40 }
+  gmail.add(rawMail({ subject: 'Scans', attachments: files }), { arrived: earlier(1) })
+  await syncAndSettle(page)
+  await page.locator('.threads').getByText('Scans', { exact: true }).click()
+  const card = page.getByRole('list', { name: 'Attachments' }).getByRole('listitem').filter({ hasText: 'scans.pdf' })
+  await page.getByRole('button', { name: /^scans\.pdf/ }).click()
+  await expect(page.getByRole('progressbar')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.look-over')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Save scans.pdf' }).click()
+  await expect(card).toHaveAttribute('aria-busy', 'true')
+  await expect(card.locator('.file-ring')).toBeVisible()
+  await expect(card).toContainText(/\d+%/)
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(card).toHaveAttribute('aria-busy', 'false')
+  expect(readFileSync(run.savedTo).equals(files[0]?.body as Buffer)).toBe(true)
+  expect(await looking(run)).toEqual([]) // the one closed while it was coming
+})
+
+// With a PDF still over a window, the quit never came to its end.
+test('the app quits with a file still open', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'report.pdf', type: 'application/pdf', body: pagePdf(['A page']) } }), { arrived: earlier(5) })
+  await signIn(run)
+  await page.locator('.threads').getByText('Files').click()
+  await page.getByRole('button', { name: /^report\.pdf/ }).click()
+  await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+  const late = new Promise((resolve) => setTimeout(() => resolve('still open'), 15_000))
+  const ended = await Promise.race([run.app.close().then(() => 'closed'), late])
+  if (ended !== 'closed') run.app.process().kill('SIGKILL')
+  expect(ended).toBe('closed')
 })
 
 // Opened files waited in the temporary folder until a clean quit, and a crash left them for good.
 test('an attachment opened isn\'t left on disk by a crash: the next start takes it away', async () => {
   run = await launch()
   const { page, gmail, smtp } = run
-  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'notes.txt', type: 'text/plain', body: 'step one' } }), { arrived: earlier(5) })
+  gmail.add(rawMail({ subject: 'Files', attachment: { name: 'notes.zip', type: 'application/zip', body: zip([{ name: 'a.txt', data: 'step one' }]) } }), { arrived: earlier(5) })
   await signIn(run)
   await page.locator('.threads').getByText('Files').click()
-  await page.getByRole('button', { name: /^notes\.txt/ }).click()
+  await page.getByRole('button', { name: /^notes\.zip/ }).click()
   await expect.poll(run.openedFiles).toHaveLength(1)
   const [opened = ''] = await run.openedFiles()
-  expect(readFileSync(opened, 'utf8')).toBe('step one')
+  expect(readFileSync(opened).includes('step one')).toBe(true)
   // Ended the way a crash ends it, with nothing let to tidy up.
   const ended = new Promise((resolve) => run.app.process().once('exit', resolve))
   run.app.process().kill('SIGKILL')

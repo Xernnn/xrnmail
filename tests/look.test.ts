@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { Looks, lookToken, lookType, lookUrl, MOST_LOOKS } from '@main/look'
-import { jar, pagePdf, pdf, png } from './files'
+import { Looks, lookToken, lookType, lookUrl, MOST_LOOKS, viewerAsset, viewerFor } from '@main/look'
+import { docx, jar, pagePdf, pdf, png, xlsx, zip } from './files'
 
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46])
 const gif = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1')
@@ -32,16 +33,46 @@ describe('what is looked at here', () => {
   })
 })
 
+describe('what the app\'s own viewer draws', () => {
+  it('a Word document, a workbook, a table or text, when the name and the bytes both say so', () => {
+    expect(viewerFor('Minutes.DOCX', docx())).toBe('document')
+    expect(viewerFor('costs.xlsx', xlsx())).toBe('workbook')
+    expect(viewerFor('costs.csv', Buffer.from('a,b\n1,2'))).toBe('table')
+    expect(viewerFor('notes.txt', Buffer.from('step one'))).toBe('text')
+  })
+
+  it('nothing else: a workbook named as a document, one with macros, a program, a page, old Office files', () => {
+    expect(viewerFor('minutes.docx', xlsx())).toBeNull()
+    expect(viewerFor('minutes.docx', docx([{ name: 'word/vbaProject.bin', data: 'x' }]))).toBeNull()
+    expect(viewerFor('minutes.docx', jar())).toBeNull()
+    expect(viewerFor('minutes.docx', zip([{ name: 'a.txt', data: 'x' }]))).toBeNull()
+    expect(viewerFor('notes.txt', Buffer.from('<script>alert(1)</script>'))).toBeNull()
+    expect(viewerFor('notes.txt', Buffer.from('#!/bin/sh\n'))).toBeNull()
+    expect(viewerFor('old.doc', Buffer.from('d0cf11e0a1b11ae1', 'hex'))).toBeNull()
+  })
+
+  it('with a page of the app\'s that names nothing outside its own folder', () => {
+    const token = randomUUID()
+    const url = new URL(lookUrl(token, { name: 'a.docx', viewer: 'document' }, true))
+    expect(viewerAsset(url.pathname)).toEqual({ path: 'viewer.html', type: 'text/html; charset=utf-8' })
+    expect(viewerAsset('/assets/viewer-CV2rR1uY.css')?.type).toBe('text/css')
+    expect(viewerAsset('/assets/jszip.min-C9S00GsJ.js')?.path).toBe('assets/jszip.min-C9S00GsJ.js')
+    for (const path of ['/file', '/index.html', '/assets/../index.html', '/assets/..%2findex.html', '/assets/a/b.js', '/assets/.js', '/../../main/index.js', '/assets/x.html']) {
+      expect(viewerAsset(path), path).toBeNull()
+    }
+  })
+})
+
 describe('the look session', () => {
   it('serves a file open now, by a token nobody can guess, and nothing once its window has gone', () => {
     const looks = new Looks()
-    const token = looks.add({ name: 'report.pdf', type: 'application/pdf', bytes: pdf() })
-    const url = lookUrl(token, 'Lịch thi (1).pdf')
+    const token = looks.add({ name: 'report.pdf', type: 'application/pdf', viewer: null, bytes: pdf() })
+    const url = lookUrl(token, { name: 'Lịch thi (1).pdf', viewer: null })
     expect(url).toMatch(/^xrnlook:\/\/[0-9a-f-]{36}\/L/)
     expect(lookToken(url)).toBe(token)
     expect(looks.get(token)?.name).toBe('report.pdf')
     expect(looks.mayLoad(url)).toBe(true)
-    expect(looks.mayLoad(lookUrl('0f8fad5b-d9cb-469f-a165-70867728950e', 'x.pdf'))).toBe(false) // not one open here
+    expect(looks.mayLoad(lookUrl(randomUUID(), { name: 'x.pdf', viewer: null }))).toBe(false) // not one open here
     looks.forget(token)
     expect(looks.mayLoad(url)).toBe(false)
     expect(looks.get(token)).toBeUndefined()
@@ -59,10 +90,10 @@ describe('the look session', () => {
 
   it('holds a few at once, and says to close one past that', () => {
     const looks = new Looks()
-    const tokens = Array.from({ length: MOST_LOOKS }, () => looks.add({ name: 'a.png', type: 'image/png', bytes: png() }))
+    const tokens = Array.from({ length: MOST_LOOKS }, () => looks.add({ name: 'a.png', type: 'image/png', viewer: null, bytes: png() }))
     expect(new Set(tokens).size).toBe(MOST_LOOKS)
-    expect(() => looks.add({ name: 'b.png', type: 'image/png', bytes: png() })).toThrow('Close one of the open windows first.')
+    expect(() => looks.add({ name: 'b.png', type: 'image/png', viewer: null, bytes: png() })).toThrow('Close one of the open windows first.')
     looks.forget(tokens[0] ?? '')
-    expect(() => looks.add({ name: 'b.png', type: 'image/png', bytes: png() })).not.toThrow()
+    expect(() => looks.add({ name: 'b.png', type: 'image/png', viewer: null, bytes: png() })).not.toThrow()
   })
 })

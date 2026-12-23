@@ -26,6 +26,9 @@ export interface SyncOptions {
   /** Told about each new message, except when a folder is starting over, with what the mail rules
    *  asked of the server for it. */
   added?: (mail: StoredMail, id: number, holdFrom: number, ruled: Ruled | null) => void
+  /** Given a new message that came whole with files on it, as the server has it, so the files are
+   *  kept while they're here instead of being fetched again to be opened. */
+  files?: (id: number, source: Buffer) => Promise<void>
   /** What the mail rules make of a new message, asked before its moment is worked out, so a rule
    *  that files it away, lets it through or holds it for the Summary decides that; null when they
    *  have nothing to say. Not asked when a folder is starting over. */
@@ -175,6 +178,7 @@ async function syncBox(source: MailSource, store: Store, options: SyncOptions, b
         goOn(options)
         const id = store.addMail(stored)
         added++
+        if (id !== null && stored.attachments.length > 0 && remote.size <= MAX_SOURCE) await options.files?.(id, remote.source)
         if (id !== null && !startingOver) options.added?.(stored, id, holdFrom, rulings.get(stored) ?? null)
       }
       options.progress?.(Math.min(i + CHUNK, missing.length), missing.length)

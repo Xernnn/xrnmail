@@ -23,6 +23,7 @@ import { pollDeviceCode, refreshTokens, SignInExpired, startDeviceCode, type Dev
 import { changesOf, decide, ruleHolds, rulingOf, type RuleMail } from './rules'
 import { createHash } from 'node:crypto'
 import { NO_DETAILS } from './details'
+import { fileKey, type KeptFiles } from './kept-files'
 import { attachmentsOf, detailsOf, makeSnippet, parseDraft, parseMail, receiverOf, SNIPPET_RULES, type ParsedMail, type WholeAttachment } from './parse'
 import { changes, DRAFT_MOST_MS, DRAFT_QUIET_MS, draftMessageId, draftRaw, importedDraft, isBlank, MAX_DRAFT_SOURCE } from './remote-drafts'
 import { gmailThreadUrl, isPrivateAddress, isPublicHttps, isSafeHubUrl, safeFileName } from './safe-url'
@@ -31,7 +32,7 @@ import { describeSendFailure, NeverLeft, Unmade, type MailSender } from './sende
 import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, threadOf, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
-import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store, StoredMail } from './store'
+import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store, StoredMail, MailWithFiles } from './store'
 import { syncAccount, type Ruled } from './sync'
 import { heldAsNew, inInbox, namesSender, screening, wasSent } from './screener'
 import { Refused, type MailWriter, type Moved } from './writer'
@@ -72,6 +73,12 @@ export const MAX_WHOLE = 64 * 1024 * 1024
 /** A successful sync clears a sync error, and something like a change that was put back has to
  *  stay on screen longer than that to be read at all. */
 const NOTE_MS = 10 * 60_000
+/** Files bigger than this, with their message, wait to be asked for: nothing fetches them ahead. */
+const MOST_AHEAD = 30 * 1024 * 1024
+/** How long before files that couldn't be fetched ahead are tried that way again. */
+const AHEAD_AGAIN_MS = 10 * 60_000
+/** Of older mail, the most messages whose files one pass through an account brings in. */
+const MOST_CATCH_UP = 25
 /** Beside the account when a message didn't go. What went wrong is on the draft, in Drafts. */
 export const SEND_FAILED = 'Sending failed. See Drafts.'
 /** A snooze or reminder whose time was longer ago than this brings its thread back without a notice:
@@ -195,6 +202,12 @@ export interface ServiceDeps {
   records?: DomainRecords
   /** How synced mail is read, when not on this thread. */
   parse?: (source: Buffer) => Promise<ParsedMail>
+  /** Where mail's attachments are kept. Not given, each is fetched whenever it's asked for. */
+  kept?: KeptFiles
+  /** How a whole message's attachments are read, when not on this thread. */
+  parseFiles?: (source: Buffer) => Promise<WholeAttachment[]>
+  /** How much of a message being fetched for its files has come, of how much. */
+  fetching?(message: number, got: number, size: number): void
   /** A connection failed: for the log of failures, which keeps its codes and never its words. */
   failed?(failure: Failure): void
   earlyWaitSeconds?: number
@@ -251,6 +264,13 @@ const pictureType = (bytes: Buffer): string | null => {
 
 /** Work nobody waits for. It can outlive the store when the app quits, and that's harmless: what
  *  was unfinished is still queued and carries on next time. */
+/** A message that went while its files were being fetched. */
+class Gone extends Error {
+  constructor() {
+    super("That attachment isn't in the message any more.")
+  }
+}
+
 export const background = (work: Promise<unknown>): void => void work.catch(() => undefined)
 
 const clamp = (value: number, low: number, high: number): number =>
@@ -587,6 +607,9 @@ export class MailService {
     }
     return source
   }
+
+  /** The app is on its way out: nothing new is fetched. */
+  private ending = false
 
   private inLane<T>(email: string, work: () => Promise<T>): Promise<T> {
     const last = this.lanes.get(email) ?? Promise.resolve()
@@ -992,6 +1015,7 @@ export class MailService {
     const { [email]: _arranged, ...labels } = rest.sidebar.labels ?? {}
     this.saveSettings({ ...rest, identities: kept, sidebar: { ...rest.sidebar, labels } })
     this.status.delete(email)
+    this.deps.kept?.sweep(this.store.withFiles().map(fileKey))
     this.deps.changed()
   }
 
@@ -1228,6 +1252,10 @@ export class MailService {
         receiver: receiverOf(config, own),
         ruling: (mail, remote, labels, holdFrom) => this.ruled(email, mail, remote, labels, holdFrom),
         screens: (mail, labels, holdFrom, ruled) => this.screens(email, mail, labels, holdFrom, ruled),
+        files: async (id, whole) => {
+          if (!this.deps.kept || removed()) return
+          await this.unpack(id, this.keyOf(id), whole).catch(() => undefined) // fetched when it's asked for
+        },
         added: (mail, id, holdFrom, ruled) => {
           if (ruled) this.followRules(email, id, mail.arrived, ruled)
           if (mail.arrived <= holdFrom || binOf(mail.labels) > 0) return
@@ -1284,6 +1312,7 @@ export class MailService {
       this.store.deleteMeta(`folders:${email}`)
       return
     }
+    if (!status.error) background(this.catchUpFiles(email))
     // A reply found in this pass, or mail written to someone, lets what waits from them in.
     this.rescreen()
     const unwanted = this.store.locate(blocked).map((row) => this.store.visibleState(row.id)).filter((s) => s !== null)
@@ -1882,7 +1911,9 @@ export class MailService {
     if (read) this.change(account, this.store.unreadMail({ account, thread }, now, bins), { kind: 'read' }, this.nextGroup(), 0)
     if (read) this.store.seeReminder({ account, thread })
     const cut = this.store.filesCut(messages.map((m) => m.id))
-    if (cut.length > 0) background(this.listFiles(cut))
+    // Opened, a thread's files are likely next: they're fetched while it's being read, newest first.
+    const ahead = bins ? [] : messages.filter((m) => m.attachments.length > 0 && this.worthAhead(m.id)).map((m) => m.id).reverse()
+    if (cut.length + ahead.length > 0) background(this.listFiles([...new Set([...cut, ...ahead])]))
     const remind = this.store.reminder({ account, thread })
     return remind ? messages.map((m) => ({ ...m, remind })) : messages
   }
@@ -1893,6 +1924,7 @@ export class MailService {
    *  opens a connection, and a thread of scans opening them all at once came near the fifteen
    *  Gmail allows, past which it turns sign-ins away. */
   private async listFiles(ids: number[]): Promise<void> {
+    for (const id of ids) this.ahead.set(id, this.deps.now())
     const mine = ids.filter((id) => !this.listing.has(id))
     for (const id of mine) this.listing.add(id)
     for (const id of mine) {
@@ -1942,19 +1974,125 @@ export class MailService {
   }
 
   async attachment(id: number, index: number): Promise<WholeAttachment> {
+    const kept = this.store.message(id, this.deps.now()) ? await this.deps.kept?.read(this.keyOf(id), index) : null
+    if (kept) return kept
     const found = (await this.wholeAttachments(id))[index]
     if (!found) throw new Error("That attachment isn't in the message any more.")
     return found
   }
 
-  /** Fetched whole on demand: attachments aren't kept here. Their list is, and if it was made from a
-   *  cut copy, it's made again from this. */
+  /** What a file is called, as far as is known before it's here. */
+  attachmentName(id: number, index: number): string | null {
+    return this.store.message(id, this.deps.now())?.attachments[index]?.name ?? null
+  }
+
+  /** Every file of a message: from what's kept here, or fetched whole and kept from then on. Asked
+   *  for again while it's coming, it's the same fetch: a file pressed while its thread's files are
+   *  on their way opens when they land. If the list of them was made from a cut copy, it's made
+   *  again from this. */
   private async wholeAttachments(id: number): Promise<WholeAttachment[]> {
-    const { whole } = await this.wholeMessage(id)
-    if (!whole) throw new Error("That attachment isn't in the message any more.")
-    const found = await attachmentsOf(whole)
+    if (!this.store.message(id, this.deps.now())) throw new Error("That message isn't here any more.")
+    const key = this.keyOf(id)
+    const coming = this.coming.get(key)
+    if (coming) return coming
+    const work = (async () => {
+      const kept = await this.deps.kept?.all(key)
+      if (kept) return kept
+      const { whole } = await this.wholeMessage(id)
+      if (!whole) throw new Error("That attachment isn't in the message any more.")
+      return this.unpack(id, key, whole)
+    })()
+    this.coming.set(key, work)
+    try {
+      return await work
+    } finally {
+      this.coming.delete(key)
+    }
+  }
+
+  /** The files in a whole message, listed and kept. A full disk only means they're fetched again. */
+  private async unpack(id: number, key: string, whole: Buffer): Promise<WholeAttachment[]> {
+    const found = await (this.deps.parseFiles ?? attachmentsOf)(whole)
     this.store.wholeFiles(id, found.map(({ name, type, content }) => ({ name, type, size: content.length })))
+    await this.deps.kept?.keep(key, found).catch(() => undefined)
     return found
+  }
+
+  /** Messages' files being fetched now, by their key. */
+  private readonly coming = new Map<string, Promise<WholeAttachment[]>>()
+  /** When each message's files were last fetched ahead of being asked for. */
+  private readonly ahead = new Map<number, number>()
+  /** Accounts whose older files are being brought in. */
+  private readonly catching = new Set<string>()
+
+  private keyOf(id: number): string {
+    const mail = this.store.fileMail(id)
+    if (!mail) throw new Error("That message isn't here any more.")
+    return fileKey(mail)
+  }
+
+  /** Whether a message's files are to be fetched before anyone asks: not here, not huge, and not
+   *  just tried. */
+  private worthAhead(id: number, mail = this.store.fileMail(id)): boolean {
+    const { kept } = this.deps
+    if (!kept || !mail || mail.size > MOST_AHEAD || kept.has(fileKey(mail)) || !kept.fits(mail.size)) return false
+    return this.deps.now() - (this.ahead.get(id) ?? -Infinity) > AHEAD_AGAIN_MS
+  }
+
+  private async bring(source: MailSource, mail: MailWithFiles, key: string): Promise<WholeAttachment[]> {
+    let whole: Buffer | null
+    try {
+      whole = await source.whole(mail.uid, MOST_AHEAD, (got) => this.deps.fetching?.(mail.id, Math.min(got, mail.size), mail.size))
+    } catch (e) {
+      throw e instanceof TooBig ? e : new Error(describeFailure(e, this.serviceName(mail.account)))
+    }
+    // Looked up again: the message can have gone, or the app be closing, since it was asked for.
+    const now = this.ending ? null : this.store.fileMail(mail.id)
+    if (!whole || !now || fileKey(now) !== key) throw new Gone()
+    return this.unpack(mail.id, key, whole)
+  }
+
+  /** After a pass: files of mail that's gone are let go, and those of mail that came before files
+   *  were kept, or came too big to keep whole, are brought in, newest first and a few at a time.
+   *  One connection does for all of them, beside the pass and never in its way. */
+  private async catchUpFiles(email: string): Promise<void> {
+    const { kept } = this.deps
+    if (!kept || this.catching.has(email)) return
+    const all = this.store.withFiles()
+    kept.sweep(all.map(fileKey))
+    const wanted = all.filter((mail) => mail.account === email && this.worthAhead(mail.id, mail)).slice(0, MOST_CATCH_UP)
+    if (wanted.length === 0) return
+    this.catching.add(email)
+    let source: MailSource | null = null
+    try {
+      source = await this.openSource(email)
+      let open = ''
+      for (const mail of wanted) {
+        if (this.ending || !this.emails().includes(email)) return
+        const key = fileKey(mail)
+        if (kept.has(key) || this.coming.has(key) || !this.store.fileMail(mail.id)) continue
+        this.ahead.set(mail.id, this.deps.now())
+        if (open !== mail.box) {
+          const box = source.mailboxes().find((b) => b.id === mail.box)
+          if (!box) continue
+          await source.open(box)
+          open = mail.box
+        }
+        const work = this.bring(source, mail, key)
+        // Pressed meanwhile, a file waits for this and isn't fetched beside it.
+        this.coming.set(key, work)
+        try {
+          await work
+        } catch (e) {
+          if (!(e instanceof TooBig || e instanceof Gone)) return // the connection went: the next pass goes on
+        } finally {
+          this.coming.delete(key)
+        }
+      }
+    } finally {
+      this.catching.delete(email)
+      await source?.close().catch(() => undefined)
+    }
   }
 
   /** A message as the server has it, every byte, for View original and Save as .eml. Only what's
@@ -1977,7 +2115,8 @@ export class MailService {
       if (box) {
         await source.open(box)
         // As much as a service takes in one message, and no more, whatever a server would send.
-        whole = await source.whole(message.uid, MAX_WHOLE)
+        const size = this.store.fileMail(id)?.size ?? 0
+        whole = await source.whole(message.uid, MAX_WHOLE, (got) => this.deps.fetching?.(id, Math.min(got, size), size))
       }
     } catch (e) {
       if (e instanceof TooBig) throw e
@@ -2590,6 +2729,7 @@ export class MailService {
   /** The app is closing for good. Mail that's only waiting out Undo goes now, and so do changes, or
    *  both would sit here until the next launch. Mail set for later is left to wait for its time. */
   async finishUp(): Promise<void> {
+    this.ending = true
     const shared = this.sharing.finish()
     const now = this.deps.now()
     for (const draft of this.store.dueDrafts(now + this.settings().undoSeconds * 1000)) {

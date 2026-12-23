@@ -299,7 +299,16 @@ stopping the rest.
   other that fails is, and the thread, stuck on it, is replaced; left alone it held the account's
   pass, and so its changes, drafts and Sent copies, until the app restarted. It isn't tried again
   on the main process, where it would hang the window too.
-- Attachments are listed but not kept. They're fetched whole when asked for, and read with `BODY.PEEK`:
+- Attachments are kept in the profile (`kept-files.ts`, `files/`, readable only by this user). Opening
+  one used to sign in to the server and fetch its whole message each time, which over a far line took
+  seconds. A message that comes whole gives its files up as it's stored. One cut at 4 MB, and mail from
+  before files were kept, are fetched after a pass, 25 messages at a time on one connection, newest
+  first, and at once when their thread is opened. Neither fetches a message over 30 MB: that waits to
+  be asked for. A file asked for while it's coming waits for the same fetch.
+  They're kept by account, folder, number, Message-ID and arrival, so a number used again never brings
+  up another message's file, and written under another name first, so a folder that's there is whole.
+  1 GB at most: the oldest mail's go first, and mail that has gone takes its files with it.
+  What isn't kept is fetched whole when asked for. Everything is read with `BODY.PEEK`:
   64 MB of a message at most, past the 50 MB Gmail delivers, so a server can't have the laptop
   hold more. A message bigger than that says it's too big to open here.
   A cut message lists only the files in the part that was kept, so its list is marked (`files_cut`)
@@ -679,14 +688,19 @@ Writing and acting on mail gave strangers new things to aim at, so:
   token (`solo.ts` `file`), as `Letter.tsx`: the reader with nothing to archive, flag or move, behind
   the same walls as mail. The page's calls for it (details, attachments, View original) use a number
   below zero, so they can't be taken for a stored message's, and it's let go when the window closes.
-- **A PDF or a picture is looked at in a window that reaches nothing.** `look.ts` takes a file whose
-  name and bytes both say PDF (`%PDF-`), PNG, JPEG, GIF, WebP or BMP; anything else, and a name the
+- **A file is looked at in a view that reaches nothing.** `look.ts` takes a file whose
+  name and bytes both say PDF (`%PDF-`), PNG, JPEG, GIF, WebP or BMP, or a Word document, a workbook,
+  a table or text for the app's own viewer; anything else, and a name the
   bytes don't bear out, goes the way above. SVG isn't among them, as it can run scripts, nor TIFF or
-  HEIC, which Chromium doesn't draw. The window's bar (`Look.tsx`, solo `look`) is the app's page,
-  with Save and Open in another app. The file is a `WebContentsView` under it, in a session of its
-  own kept in memory (`xrnmail-look`): no preload, no Node, sandboxed, scripts and plugins only for
-  a PDF. That session serves the file at `xrnlook://<token>/<name>`, a random token forgotten with
-  its window, and its `onBeforeRequest` cancels every request but that file and the PDF viewer's own
+  HEIC, which Chromium doesn't draw. The bar (`Look.tsx`, over the mail or solo `look`) is the app's
+  page, with Save and Open in another app. The file is a `WebContentsView` under it (`look-window.ts`),
+  in a session of its own kept in memory (`xrnmail-look`): no preload, no Node, sandboxed, scripts
+  only for a PDF and the viewer, plugins only for a PDF. It's shown once it's drawn, so the loading
+  page stays until there's something to see. The viewer (`src/renderer/viewer`) is a page of the
+  app's served from that session, whose policy runs only the app's own scripts and connects only to
+  the file; what a document brings in with it (HTML parts, links) draws nothing and goes nowhere.
+  That session serves the file at `xrnlook://<token>/<name>`, a random token forgotten with
+  its view, and its `onBeforeRequest` cancels every request but that file and the PDF viewer's own
   pages (`chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/`, `chrome://resources/`), whatever the
   scheme. Every contents made in it (`web-contents-created`) is held in place: no new windows, no
   navigation, no redirects, no webviews, permissions refused, and nothing handed to the browser, so

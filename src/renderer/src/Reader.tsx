@@ -10,10 +10,13 @@ import { imagesLoad } from '@shared/images'
 import { hintFor, type KeyCommand } from '@shared/keys'
 import { plainName } from '@shared/names'
 import { canOpenDirectly } from '@shared/openable'
-import { IMPORTANT, type AccountView, type Address, type Facts, type MailAction, type MessageView, type Rsvp, type SenderWarning, type Settings } from '@shared/types'
+import { looksHere } from '@shared/viewers'
+import { IMPORTANT, type AccountView, type Address, type AttachmentInfo, type Facts, type MailAction, type MessageView, type Rsvp, type SenderWarning, type Settings } from '@shared/types'
 import { Avatar, Empty, ImportantMark, KIND_ICONS } from './Common'
 import { Details, type AddressActions } from './Details'
 import { FindBar } from './Find'
+import { percent, useFetching } from './files'
+import { FileLook } from './Look'
 import { comesBack, factLine, fileKind, fileSize, longTime, problem, shortTime, straightThrough, userLabels } from './format'
 import { MailBody } from './MailBody'
 import { Original } from './Original'
@@ -79,37 +82,77 @@ function FactCard(props: { message: MessageView; facts: Facts; rsvp(message: num
   )
 }
 
+/** One of a message's files: pressed, it opens; beside it, Save. While it's on its way, a ring round
+ *  its picture fills, and its size gives way to how much of it has come. */
+function Attachment(props: { message: number; index: number; file: AttachmentInfo; look(): void; say(text: string): void }): ReactNode {
+  const { message, index, file, say } = props
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const share = useFetching(message, busy)
+  useEffect(() => {
+    if (!saved) return undefined
+    const timer = setTimeout(() => setSaved(false), 2500)
+    return () => clearTimeout(timer)
+  }, [saved])
+  const name = plainName(file.name)
+  const wait = (work: Promise<void>): void => {
+    setBusy(true)
+    work.catch((e: unknown) => say(problem(e))).finally(() => setBusy(false))
+  }
+  const save = (): void => wait(window.mail.saveAttachment(message, index).then((done) => {
+    if (!done) return
+    setSaved(true)
+    say('Saved')
+  }))
+  // What can't be opened here is saved, to be opened from where it lands.
+  const openable = canOpenDirectly(name)
+  const open = (): void => {
+    if (!openable) save()
+    else if (looksHere(name)) props.look()
+    else wait(window.mail.openAttachment(message, index).then(() => undefined))
+  }
+  const kind = fileKind(file.name)
+  const Icon = KIND_ICONS[kind]
+  const SaveIcon = saved ? Check : Download
+  return (
+    <li aria-busy={busy}>
+      <button type="button" className="file" title={openable ? 'Open' : 'Save'} disabled={busy} onClick={open}>
+        <span className={`file-tile file-${kind}`} aria-hidden="true">
+          <Icon size={18} />
+          {busy && (
+            <svg className={share === null ? 'file-ring waiting' : 'file-ring'} viewBox="0 0 34 34">
+              <rect x="1" y="1" width="32" height="32" rx="7.5" pathLength="100" strokeDasharray={`${share === null ? 25 : Math.max(2, share * 100)} 100`} />
+            </svg>
+          )}
+        </span>
+        <span className="file-words">
+          <span className="file-name">{name}</span>
+          <span className="muted">{busy && share !== null ? `${percent(share)}%` : fileSize(file.size)}</span>
+        </span>
+      </button>
+      <button type="button" className="icon" aria-label={`Save ${name}`} title="Save" disabled={busy} onClick={save}>
+        <SaveIcon size={15} aria-hidden="true" />
+      </button>
+    </li>
+  )
+}
+
 function Attachments(props: { message: MessageView; say(text: string): void }): ReactNode {
   const { message: m, say } = props
-  const open = (index: number): void => {
-    window.mail.openAttachment(m.id, index).catch((e) => say(problem(e)))
-  }
-  const save = (index: number): void => {
-    window.mail.saveAttachment(m.id, index).then((done) => { if (done) say('Saved') }, (e) => say(problem(e)))
-  }
+  const [looking, setLooking] = useState<number | null>(null)
+  const file = looking === null ? undefined : m.attachments[looking]
   return (
-    <ul className="attachments" aria-label="Attachments">
-      {m.attachments.map((file, i) => {
-        const kind = fileKind(file.name)
-        const Icon = KIND_ICONS[kind]
-        // What can't be opened here is saved, to be opened from where it lands.
-        const openable = canOpenDirectly(plainName(file.name))
-        return (
-          <li key={i}>
-            <button type="button" className="file" title={openable ? 'Open' : 'Save'} onClick={() => (openable ? open(i) : save(i))}>
-              <span className={`file-tile file-${kind}`} aria-hidden="true"><Icon size={18} /></span>
-              <span className="file-words">
-                <span className="file-name">{plainName(file.name)}</span>
-                <span className="muted">{fileSize(file.size)}</span>
-              </span>
-            </button>
-            <button type="button" className="icon" aria-label={`Save ${plainName(file.name)}`} title="Save" onClick={() => save(i)}>
-              <Download size={15} aria-hidden="true" />
-            </button>
-          </li>
-        )
-      })}
-    </ul>
+    <>
+      <ul className="attachments" aria-label="Attachments">
+        {m.attachments.map((each, i) => <Attachment key={i} message={m.id} index={i} file={each} look={() => setLooking(i)} say={say} />)}
+      </ul>
+      {looking !== null && file && (
+        <FileLook key={looking} message={m.id} index={looking} name={plainName(file.name)} size={file.size} close={(said) => {
+          setLooking(null)
+          if (said) say(said)
+        }} />
+      )}
+    </>
   )
 }
 

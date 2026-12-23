@@ -1,6 +1,6 @@
 import { test } from '@playwright/test'
 import { rawMail } from '../tests/fake-gmail'
-import { pagePdf } from '../tests/files'
+import { pagePdf, wordFile, xlsx } from '../tests/files'
 import { hhmm, launch, later, signIn, syncAndSettle } from './app'
 import { png, svgLogo } from './pictures'
 import type { FakeGmail } from '../tests/fake-gmail'
@@ -535,6 +535,51 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await settings.getByRole('button', { name: 'Accounts', exact: true }).click()
     await settings.getByLabel('Nickname for me@example.com').waitFor()
     await page.screenshot({ path: `${folder}/${colorScheme}-settings-nickname.png` })
+    await run.stop()
+  })
+}
+
+/** Files: on their way, and looked at. The file is a view of its own, so it's pictured apart from its bar. */
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`files, ${colorScheme}`, async () => {
+    const run = await launch({ colorScheme, size: [1440, 900] })
+    const { page, gmail } = run
+    await run.app.evaluate(({ nativeTheme }, theme) => { nativeTheme.themeSource = theme }, colorScheme)
+    await signIn(run)
+    gmail.options.trickle = { bytes: 90_000, ms: 60 }
+    const word = (text: string, look = ''): string => `<w:r><w:rPr>${look}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+    const minutes = wordFile([
+      word('Minutes of the Friday review', '<w:b/><w:sz w:val="40"/>'), word(''),
+      word('Mai opened the meeting at ten. The timetable for the second half was agreed, with two changes from last week.'),
+      word('Room 204 is booked until noon every Friday. ') + word('Linh will confirm the projector.', '<w:i/>'), word(''),
+      word('Next steps', '<w:b/><w:color w:val="1F4E79"/><w:sz w:val="28"/>'), word('Bao sends the budget before Tuesday.'), word('Everyone reads chapter four.')
+    ])
+    gmail.add(rawMail({
+      subject: 'Papers for Friday', from: 'Mai Tran <mai@example.com>', text: 'Everything for the review is attached.',
+      attachment: { name: 'minutes.docx', type: 'application/octet-stream', body: minutes },
+      attachments: [
+        { name: 'costs.xlsx', type: 'application/octet-stream', body: xlsx(60) },
+        { name: 'scans.pdf', type: 'application/pdf', body: Buffer.concat([pagePdf(['Scanned pages']), Buffer.alloc(7 * 1024 * 1024, '%')]) }
+      ]
+    }), { arrived: ago(1) })
+    await syncAndSettle(page)
+    await page.locator('.threads').getByText('Papers for Friday').click()
+    await page.getByRole('button', { name: 'Save scans.pdf' }).click()
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: `${folder}/files-card-${colorScheme}.png` })
+    await page.getByRole('button', { name: /^minutes\.docx/ }).click()
+    await page.waitForTimeout(250)
+    await page.screenshot({ path: `${folder}/files-loading-start-${colorScheme}.png` })
+    await page.waitForTimeout(1800)
+    await page.screenshot({ path: `${folder}/files-loading-${colorScheme}.png` })
+    for (const name of ['minutes', 'costs']) {
+      if (name === 'costs') await page.getByRole('button', { name: /^costs\.xlsx/ }).click()
+      await page.getByRole('progressbar').waitFor({ state: 'detached', timeout: 30_000 })
+      const view = run.app.windows().find((w) => w.url().startsWith('xrnlook:'))
+      await view?.screenshot({ path: `${folder}/files-${name}-${colorScheme}.png` })
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
+      await page.locator('.look-over').waitFor({ state: 'detached' })
+    }
     await run.stop()
   })
 }

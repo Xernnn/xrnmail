@@ -9,6 +9,8 @@ export default defineConfig({
   preload: { plugins: [externalizeDepsPlugin()], resolve: { alias: shared } },
   renderer: {
     resolve: { alias: { ...shared, '@renderer': resolve('src/renderer/src') } },
-    plugins: [react()]
+    plugins: [react()],
+    // The second page is the viewer documents are drawn by, in a view of its own (main/look.ts).
+    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), viewer: resolve('src/renderer/viewer.html') } } }
   }
 })

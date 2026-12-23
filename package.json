@@ -1,6 +1,6 @@
 {
   "name": "xrnmail",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "All your mail accounts in one place, delivered in batches",
   "author": "xrn",
   "desktopName": "xrnmail.desktop",
@@ -17,9 +17,11 @@
     "app:install": "bash scripts/install-linux-app.sh"
   },
   "dependencies": {
+    "docx-preview": "^0.4.1",
     "dompurify": "^3.5.1",
     "html-to-text": "^10.0.1",
     "imapflow": "^2.12.2",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.70.0",
     "mailparser": "^3.15.2",
     "nodemailer": "^10.6.3",

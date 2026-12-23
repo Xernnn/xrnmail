@@ -62,6 +62,9 @@ const api: MailApi = {
   saveAttachment: (message, index) => call('saveAttachment', message, index),
   openAttachment: (message, index) => call('openAttachment', message, index),
   look: (token) => call('look', token),
+  showLook: (token) => call('showLook', token),
+  closeLook: (token) => call('closeLook', token),
+  popLook: (token) => call('popLook', token),
   saveLook: (token) => call('saveLook', token),
   openLookOutside: (token) => call('openLookOutside', token),
   details: (message) => call('details', message),
@@ -107,6 +110,16 @@ const api: MailApi = {
     const relay = (_event: IpcRendererEvent): void => listener()
     ipcRenderer.on('changed', relay)
     return () => ipcRenderer.removeListener('changed', relay)
+  },
+  onLookClosed: (listener) => {
+    const relay = (_event: IpcRendererEvent, token: string): void => listener(token)
+    ipcRenderer.on('look-closed', relay)
+    return () => ipcRenderer.removeListener('look-closed', relay)
+  },
+  onFetching: (listener) => {
+    const relay = (_event: IpcRendererEvent, message: number, got: number, size: number): void => listener(message, got, size)
+    ipcRenderer.on('fetching', relay)
+    return () => ipcRenderer.removeListener('fetching', relay)
   },
   onFaces: (listener) => {
     const relay = (_event: IpcRendererEvent, again?: unknown): void => listener(again === true)

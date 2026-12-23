@@ -1,0 +1,49 @@
+/* What documents are drawn on: the app's canvas, with paper that stays white in the dark. */
+
+@font-face { font-family: "MiSans"; src: url("../src/fonts/MiSansLatin-Regular.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "MiSans"; src: url("../src/fonts/MiSansLatin-Demibold.woff2") format("woff2"); font-weight: 600; }
+
+:root {
+  --canvas: #f4f5f7; --surface: #ffffff; --surface-2: #eef0f3; --line: #e3e6eb; --outline: #cdd2da; --text: #1c1f24; --muted: #646b77; --accent: #1a5fd0; --accent-soft: #e6effd;
+  color-scheme: light;
+}
+:root.dark {
+  --canvas: #111214; --surface: #1b1c20; --surface-2: #26282d; --line: #2a2c31; --outline: #3c3f46; --text: #e8e9ec; --muted: #9aa0a9; --accent: #8ab4ff; --accent-soft: #1f2a40;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: transparent; background-clip: padding-box; }
+:hover::-webkit-scrollbar-thumb { background-color: var(--outline); }
+
+html, body { height: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 400 14px/1.5 "MiSans", system-ui, sans-serif; }
+#page { height: 100%; }
+
+.document { overflow: auto; }
+.document #page { zoom: var(--zoom, 1); }
+/* The page's own colours, whatever the app's: a document says what ink it wants, but seldom on what. */
+.document .paper-wrapper { display: flex; flex-flow: column; align-items: center; width: max-content; min-width: 100%; padding: 24px 16px; background: transparent; color-scheme: light; }
+.document .paper-wrapper > section.paper { flex-shrink: 0; margin-bottom: 20px; border-radius: 4px; background: #fff; color: #000; box-shadow: 0 1px 3px rgb(16 24 40 / 0.14), 0 8px 24px rgb(16 24 40 / 0.08); }
+
+.workbook #page, .table #page { display: flex; flex-direction: column; }
+.grid { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
+.grid table { border-collapse: separate; border-spacing: 0; font-size: 13px; zoom: var(--zoom, 1); font-variant-numeric: tabular-nums; }
+.grid td, .grid th { height: 26px; padding: 3px 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }
+.grid td { max-width: 560px; overflow: hidden; text-overflow: ellipsis; }
+.grid td.number { text-align: right; }
+.grid td.wrap { white-space: pre-wrap; }
+.grid th { position: sticky; z-index: 1; min-width: 44px; background: var(--canvas); color: var(--muted); font-size: 11px; font-weight: 400; text-align: center; }
+.grid thead th { top: 0; z-index: 2; }
+.grid tr > th:first-child { left: 0; }
+.grid thead th:first-child { z-index: 3; }
+nav { flex: none; display: flex; gap: 4px; padding: 6px 10px; overflow-x: auto; border-top: 1px solid var(--line); background: var(--canvas); }
+nav button { flex: none; padding: 5px 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+nav button:hover { background: var(--surface-2); }
+nav button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.text { overflow: auto; background: var(--surface); }
+.text pre { max-width: 860px; margin: 0 auto; padding: 28px 24px; font: 400 14px/1.6 "MiSans", system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; zoom: var(--zoom, 1); }
