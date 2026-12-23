@@ -2892,7 +2892,8 @@ test('an attachment name cannot turn itself around to show a false type', async 
   await expect(row.locator('.card-name')).toHaveText(['photogpj.exe']) // the card under the row tells the same truth
   await row.click()
   await expect(page.getByRole('list', { name: 'Attachments' }).locator('.file-name')).toHaveText(['photogpj.exe'])
-  await expect(page.getByRole('button', { name: 'Save photogpj.exe' })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Attachments' }).getByRole('button', { name: 'Save photogpj.exe' }).first()).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Save photogpj.exe' })).toBeVisible()
   await page.keyboard.press('f') // forwarding takes the file into a draft
   await expect(composer(page).locator('.file-name')).toHaveText(['photogpj.exe'], LONG)
 })
