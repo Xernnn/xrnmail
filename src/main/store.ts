@@ -1768,9 +1768,8 @@ export class Store {
    *  the inbox, outside Trash and Spam; [outside] are accounts left out (All Inboxes' own). */
   newSenders(now: number, outside: readonly string[] = []): NewSender[] {
     return this.all(
-      `SELECT account, lower(from_address) AS address, COUNT(*) AS n, MAX(arrived) AS latest,
-              (SELECT from_name FROM messages w WHERE w.id = MAX(m.id)) AS name
-       FROM messages m WHERE screened = 1 AND release_at <= ? AND hidden = 0 AND bin = 0 AND in_inbox = 1 AND ${INSIDE}${notInAccounts(outside)}
+      `SELECT account, lower(from_address) AS address, COUNT(*) AS n, MAX(arrived) AS latest
+       FROM messages WHERE screened = 1 AND release_at <= ? AND hidden = 0 AND bin = 0 AND in_inbox = 1 AND ${INSIDE}${notInAccounts(outside)}
        GROUP BY account, lower(from_address) ORDER BY latest DESC LIMIT 500`,
       now, ...outside
     ).map((r) => {
@@ -1779,7 +1778,7 @@ export class Store {
          ORDER BY arrived DESC LIMIT 1`, String(r['account']), String(r['address']), now
       )
       return {
-        account: String(r['account']), address: String(r['address']), name: String(newest?.['from_name'] ?? r['name'] ?? ''),
+        account: String(r['account']), address: String(r['address']), name: String(newest?.['from_name'] ?? ''),
         subject: String(newest?.['subject'] ?? ''), thread: String(newest?.['thread'] ?? ''), latest: Number(r['latest']), count: Number(r['n'])
       }
     })

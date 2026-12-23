@@ -143,6 +143,16 @@ describe('New senders on the laptop', () => {
     expect(service.list({ kind: 'all' }).map((r) => r.subject)).toContain('Hello there')
   })
 
+  it('lists each stranger once, the newest first, by their newest message', async () => {
+    await arrive('First', 'Cy <cy@shop.example>', 0)
+    await arrive('Pitch', 'Pat <pat@junk.example>', 2)
+    await arrive('Second', 'Cy at the shop <CY@shop.example>', 4)
+    expect(service.newSenders().map((s) => [s.name, s.address, s.subject, s.count])).toEqual([
+      ['Cy at the shop', 'cy@shop.example', 'Second', 2],
+      ['Pat', 'pat@junk.example', 'Pitch', 1]
+    ])
+  })
+
   it('lets in someone the account knows: who mailed it, and who it wrote to', async () => {
     await arrive('Again', 'Ada <ada@example.com>', 0)
     await arrive('Reply', 'Bo <bo@example.org>', 2)
