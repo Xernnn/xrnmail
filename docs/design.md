@@ -164,6 +164,17 @@ is all Undo and "send later" are. `tick()` sends what's due.
 Attachments are copied into the profile when chosen, so a message scheduled for later doesn't depend
 on where the file was.
 
+A message whose words say a file is attached, with none there, is asked about once before it goes
+(`src/shared/attached.ts`). Only what was typed counts: what's quoted, forwarded or below a signature
+doesn't, nor does the subject of an answer, nor words about somebody else's file ("the file you
+attached") or about none ("not attached"). The phone has the same rules, held to the same samples
+(`tests/missing-file-cases.json`): change both together.
+
+**Send again** makes a draft of a sent message from its whole source, by the same reading as a draft
+that comes down from the server (below), so its words come back as text. It's a new message: its ID is
+made when it goes, and `In-Reply-To` and `References` are kept only if what was sent was an answer. It
+opens in the composer and nothing sends it but Send.
+
 ## Drafts on the server
 
 A draft is kept here first, as before: the composer saves it within a second of typing, offline or
@@ -672,6 +683,10 @@ Writing and acting on mail gave strangers new things to aim at, so:
 - **Files enter a draft only through the system's picker, or as bytes that were dropped or pasted.** The
   page never names a path, so a compromised page can't attach `~/.ssh/id_ed25519` and send it. Being able
   to send mail is the new thing a compromised page could do, which is why this line is held so firmly.
+- **Save all writes only inside the folder picked.** The names are a stranger's, so each loses its
+  folders and what a file system won't take (`safeFileName`), and is made as a new file (`O_EXCL`),
+  which neither writes over one that's there nor goes through a link; a second one of a name gets a
+  number (`save-files.ts`).
 - **Attachments are saved, or opened only if they can't run.** Linux picks the program for a file by
   its bytes, not its name: xdg-open asks `xdg-mime query filetype`, which looks inside, so a Java
   archive called `invoice.pdf` is typed as a Java archive and handed to `java -jar`. So a name is

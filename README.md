@@ -48,7 +48,10 @@ kept on the laptop.
   there picks another or none. Cc Bcc shows a Reply-To field with them, for where replies are to go. A
   template can have a subject, which it gives a message that has none yet. A picture (PNG, JPEG, GIF or
   WebP) pasted or dropped goes into the words where the caret is, and is sent as a part of the message
-  the words name, as mail apps send them; any other file is attached. A forward or a reply keeps the
+  the words name, as mail apps send them; any other file is attached. Words that say a file is
+  attached ("attached", "đính kèm") with none there are asked about once before they go. Send again, in
+  a sent message's menu, opens it as a new one, filled in, to change and send; its words come back as
+  plain text. A forward or a reply keeps the
   pictures of what it quotes in its words the same way. Replying starts from the buttons at the foot of
   a thread, in the composer, or the one beside each message, which replies to everyone on it if
   Settings, General say so. A reply quotes the message it answers, unless Settings, General say not to;
@@ -189,7 +192,8 @@ kept on the laptop.
   card and on the page it opens on. A PDF, a picture (PNG, JPEG, GIF, WebP, BMP), a Word document
   (`.docx`), an Excel workbook (`.xlsx`), a table (`.csv`, `.tsv`) or text opens over the mail, with
   Open in a window, Open in another app and Save on its bar; it reaches nothing on the network, and
-  Esc closes it. PowerPoint and the older `.doc` and `.xls` aren't drawn. Any other file opens
+  Esc closes it. Save all, where a message has several, puts them in one folder, writing over nothing
+  that's there. PowerPoint and the older `.doc` and `.xls` aren't drawn. Any other file opens
   in the system's app only when its name and its own bytes agree it's a document, picture, sound,
   film or archive, so a program dressed up as `invoice.pdf` is saved, never opened.
   A row in the list shows its thread's files as small cards, unless Appearance says not to, and one

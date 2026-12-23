@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObjec
 import {
   AlarmClockOff, ArrowLeft, Ban, Bell, BellOff, BellRing, Check, ChevronDown, Clock, DollarSign, Download, ExternalLink, FileCode,
   Filter, Flag, FolderInput, Forward, Hourglass, Inbox, ListFilter, Mail, MailOpen, MoreVertical, Newspaper, OctagonAlert, Pin, PinOff, Plane, Printer, Reply, SquareArrowOutUpRight,
-  ReplyAll, Tag, TextSearch, Ticket, Trash2, TriangleAlert, Truck, Undo2, Volume2, VolumeX, X, Zap, type LucideIcon
+  ReplyAll, SendHorizontal, Tag, TextSearch, Ticket, Trash2, TriangleAlert, Truck, Undo2, Volume2, VolumeX, X, Zap, type LucideIcon
 } from 'lucide-react'
 import { domainBlock } from '@shared/block-domain'
 import { hasMatch } from '@shared/find'
@@ -15,7 +15,7 @@ import { Details, type AddressActions } from './Details'
 import { FindBar } from './Find'
 import { percent, useFetching, useFile } from './files'
 import { FileLook } from './Look'
-import { comesBack, factLine, fileKind, fileSize, longTime, shortTime, straightThrough, userLabels } from './format'
+import { comesBack, factLine, fileKind, fileSize, longTime, problem, shortTime, straightThrough, userLabels } from './format'
 import { MailBody } from './MailBody'
 import { Original } from './Original'
 import { FolderMenu, IconButton, LabelMenu, Popover, TimeMenu } from './Menus'
@@ -121,11 +121,21 @@ function Attachment(props: { message: number; index: number; file: AttachmentInf
 function Attachments(props: { message: MessageView; say(text: string): void }): ReactNode {
   const { message: m, say } = props
   const [looking, setLooking] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
   const file = looking === null ? undefined : m.attachments[looking]
+  const saveAll = (): void => {
+    setSaving(true)
+    window.mail.saveAttachments(m.id).then((done) => { if (done) say('Saved') }, (e: unknown) => say(problem(e))).finally(() => setSaving(false))
+  }
   return (
     <>
       <ul className="attachments" aria-label="Attachments">
         {m.attachments.map((each, i) => <Attachment key={i} message={m.id} index={i} file={each} look={() => setLooking(i)} say={say} />)}
+        {m.attachments.length > 1 && (
+          <li className="save-all">
+            <button type="button" className="quiet" disabled={saving} onClick={saveAll}><Download size={15} aria-hidden="true" /> Save all</button>
+          </li>
+        )}
       </ul>
       {looking !== null && file && (
         <FileLook key={looking} message={m.id} index={looking} name={plainName(file.name)} size={file.size} close={(said) => {
@@ -174,6 +184,8 @@ function Message(props: {
   say(text: string): void
   rsvp(message: number, answer: Rsvp): void
   reply(kind: ReplyKind, message: number): void
+  /** A message that was sent, opened as a new one. */
+  again?: (message: number) => void
   unsubscribe(message: number): void
   trust(address: string): void
   /** Your own message: its thread comes back at [at] if nobody else writes. */
@@ -255,6 +267,11 @@ function Message(props: {
                 {props.makeRule && !mine && (
                   <button type="button" className="menu-item" onClick={() => { setMenu(false); props.makeRule?.(m) }}>
                     <ListFilter size={15} aria-hidden="true" /> Rule from this…
+                  </button>
+                )}
+                {mine && props.again && m.labels.includes('\\Sent') && (
+                  <button type="button" className="menu-item" onClick={() => { setMenu(false); props.again?.(m.id) }}>
+                    <SendHorizontal size={15} aria-hidden="true" /> Send again
                   </button>
                 )}
                 {mine && !props.file && (
@@ -343,6 +360,8 @@ export function Reader(props: {
   /** Its reminder goes. */
   unremind(): void
   reply(kind: ReplyKind, message: number): void
+  /** A message that was sent, opened as a new one. */
+  again?: (message: number) => void
   unsubscribe(message: number): void
   block(address: string): void
   /** Block @domain, or Unblock it; [sender] is the thread's sender's, so the thread goes to Trash too. */
@@ -598,7 +617,7 @@ export function Reader(props: {
             )}
             <Message message={m} open={open.has(m.id)} leaving={m === leaving} bins={bins} own={own} noReply={props.file && !props.file.replies} file={Boolean(props.file)}
               settings={settings} account={account} actions={actions} straight={isStraight(m.from.address)}
-              toggle={() => toggle(m.id)} onPeek={setPeek} say={props.say} rsvp={props.rsvp} reply={props.reply}
+              toggle={() => toggle(m.id)} onPeek={setPeek} say={props.say} rsvp={props.rsvp} reply={props.reply} again={props.again}
               unsubscribe={props.unsubscribe} trust={props.trust} remind={props.remind} makeRule={props.file ? undefined : props.makeRule} />
           </div>
         ))}

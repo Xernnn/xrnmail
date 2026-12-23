@@ -2001,6 +2001,64 @@ describe('sending', () => {
     expect(raw.replace(/\r?\n/g, '')).toContain(lines)
   })
 
+  const again = async (subject: string): Promise<Draft> => {
+    await service.syncAll()
+    const thread = ref(subject, { kind: 'sent' })
+    const sent = store.thread(thread.account, thread.thread, clock).find((m) => m.labels.includes('\\Sent'))
+    return service.startDraft({ kind: 'again', message: sent?.id ?? 0 })
+  }
+
+  it('a sent message opens as a new one, filled in, and goes only when it is sent', async () => {
+    service.saveProfile({ signatures: [{ id: 'one', name: 'One', html: 'Alex<br>Harbour Club', text: 'Alex\nHarbour Club' }] })
+    const was = rawMail({
+      subject: 'Timetable', from: `Alex <${ME}>`, to: 'Ada <ada@example.com>, bao@example.com', text: 'Here is the timetable.\n\nSee you there.\n\n-- \nAlex\nHarbour Club',
+      headers: ['Cc: Linh <linh@example.com>', 'Bcc: hidden@example.com', 'Reply-To: desk@example.com', 'References: <stray@example.com>'],
+      attachments: [{ name: 'times.csv', type: 'text/csv', body: 'a,b' }, { name: '../map.pdf', type: 'application/pdf', body: '%PDF-1' }]
+    })
+    gmail.add(was, { arrived: past(30), labels: ['\\Sent'], flags: ['\\Seen'] })
+    const draft = await again('Timetable')
+    expect(draft).toMatchObject({
+      state: 'draft', account: ME, to: '"Ada" <ada@example.com>, bao@example.com', cc: '"Linh" <linh@example.com>', bcc: 'hidden@example.com', replyTo: 'desk@example.com',
+      subject: 'Timetable', text: 'Here is the timetable.\n\nSee you there.', signature: 'one', quote: null, inReplyTo: '', references: ''
+    })
+    expect(draft.about).toBeUndefined()
+    expect(draft.files.map((f) => f.name)).toEqual(['times.csv', 'map.pdf'])
+    await later(60 * 60_000)
+    expect(smtp.sent).toEqual([]) // never by itself
+    service.send(draft.id)
+    await later(10_000)
+    const raw = smtp.sent[0]?.raw ?? ''
+    expect(smtp.sent[0]?.to.sort()).toEqual(['ada@example.com', 'bao@example.com', 'hidden@example.com', 'linh@example.com'])
+    const idOf = (source: string): string | undefined => /^Message-ID: *(<[^>]+>)/im.exec(source)?.[1]
+    expect(idOf(raw)).toMatch(/^<.+>$/)
+    expect(idOf(raw)).not.toBe(idOf(was))
+    expect(raw).not.toMatch(/^(In-Reply-To|References):/im)
+    expect(raw.match(/Harbour/g)).toHaveLength(2) // signed once, in the text and in the HTML
+  })
+
+  it('an answer sent again is still an answer, in its thread, and one with no signature gets none', async () => {
+    service.saveProfile({ signatures: [{ id: 'one', name: 'One', html: 'Alex', text: 'Alex' }], signatureFor: { [ME]: 'one' } })
+    gmail.add(rawMail({ subject: 'Re: Lunch', from: ME, to: 'ada@example.com', text: 'Noon.\n\nOn Tue, 6 May 2025, Ada wrote:\n> When?', headers: ['In-Reply-To: <q@example.com>', 'References: <p@example.com> <q@example.com>'] }), { arrived: past(30), thread: 9n, labels: ['\\Sent'] })
+    const draft = await again('Re: Lunch')
+    expect(draft).toMatchObject({ text: 'Noon.', signature: '', inReplyTo: '<q@example.com>', references: '<p@example.com> <q@example.com>', quote: { asIs: true } })
+    expect(draft.about).toEqual(ref('Re: Lunch', { kind: 'sent' }))
+  })
+
+  it('only a message you sent can be sent again, and one that cannot be fetched leaves no draft', async () => {
+    gmail.add(rawMail({ subject: 'Not mine', from: 'Ada <ada@example.com>' }), { arrived: past(30) })
+    gmail.add(rawMail({ subject: 'Mine', from: ME, to: 'ada@example.com' }), { arrived: past(30), labels: ['\\Sent'] })
+    await service.syncAll()
+    const idOf = (subject: string, query: Parameters<typeof ref>[1]): number => {
+      const thread = ref(subject, query)
+      return store.thread(thread.account, thread.thread, clock)[0]?.id ?? 0
+    }
+    await expect(service.startDraft({ kind: 'again', message: idOf('Not mine', { kind: 'inbox' }) })).rejects.toThrow("That isn't a message you sent.")
+    const mine = idOf('Mine', { kind: 'sent' })
+    await gmail.stop()
+    await expect(service.startDraft({ kind: 'again', message: mine })).rejects.toThrow()
+    expect(service.drafts()).toEqual([])
+  })
+
   it('Send & Archive sends as Send does and archives the thread, which Undo of the send brings back', async () => {
     gmail.add(rawMail({ subject: 'Lunch', from: 'Ada <ada@example.com>' }), { arrived: past(30) })
     await service.syncAll()

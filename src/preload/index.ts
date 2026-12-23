@@ -60,6 +60,7 @@ const api: MailApi = {
   rsvp: (message, answer) => call('rsvp', message, answer),
   contacts: (text) => call('contacts', text),
   saveAttachment: (message, index) => call('saveAttachment', message, index),
+  saveAttachments: (message) => call('saveAttachments', message),
   openAttachment: (message, index) => call('openAttachment', message, index),
   look: (token) => call('look', token),
   showLook: (token) => call('showLook', token),

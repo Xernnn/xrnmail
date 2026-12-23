@@ -561,7 +561,8 @@ export type DraftEdit = Pick<Draft, 'account' | 'from' | 'to' | 'cc' | 'bcc' | '
 
 export type DraftStart =
   | { kind: 'new'; account?: string; to?: string; cc?: string; bcc?: string; subject?: string; text?: string }
-  | { kind: 'reply' | 'replyAll' | 'forward'; message: number }
+  /** `again`: a message that was sent, as a new one to change and send. */
+  | { kind: 'reply' | 'replyAll' | 'forward' | 'again'; message: number }
 
 /** `done`: the sender took it. `opened`: their page is in the browser. Or a mail to send. */
 export type UnsubscribeResult = { kind: 'done' | 'opened' } | { kind: 'draft'; draft: Draft }
@@ -702,6 +703,8 @@ export interface MailApi {
   rsvp(message: number, answer: Rsvp): Promise<{ id: number; when: number }>
   contacts(text: string): Promise<Address[]>
   saveAttachment(message: number, index: number): Promise<boolean>
+  /** All of a message's files into one folder, picked here. False when none was. */
+  saveAttachments(message: number): Promise<boolean>
   /** A PDF, a picture, a Word document, a spreadsheet or plain text comes back as something to look
    *  at here, by a token; anything else opens in the app the system has for it, if it's safe to, and
    *  null comes back. */

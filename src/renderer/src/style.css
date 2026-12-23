@@ -570,6 +570,8 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .quote-toggle:hover { background: var(--line); color: var(--text); }
 .attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .attachments li { display: flex; align-items: center; gap: 2px; max-width: 300px; padding: 6px 4px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); transition: border-color 0.12s, box-shadow 0.12s; }
+.attachments .save-all, .attachments .save-all:hover { padding: 0; border: 0; background: none; box-shadow: none; }
+.save-all .quiet { display: inline-flex; align-items: center; gap: 6px; }
 .attachments li:hover { border-color: var(--outline); box-shadow: 0 2px 8px rgb(16 24 40 / 0.08); }
 .file { display: flex; align-items: center; gap: 10px; min-width: 0; border-radius: 6px; }
 .file-tile { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--surface-2); color: var(--muted); }
