@@ -563,6 +563,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ]
     }), { arrived: ago(1) })
     await syncAndSettle(page)
+    await page.locator('.threads .thread', { hasText: 'Papers for Friday' }).getByRole('button', { name: 'Open costs.xlsx' }).hover()
+    await page.screenshot({ path: `${folder}/files-list-${colorScheme}.png` })
+    for (const layout of ['below', 'list'] as const) {
+      await page.evaluate((to) => window.mail.saveProfile({ layout: to }), layout)
+      await page.reload()
+      await page.getByText('Papers for Friday').first().waitFor()
+      await page.waitForTimeout(600)
+      await page.screenshot({ path: `${folder}/files-list-${layout}-${colorScheme}.png` })
+    }
+    await page.evaluate(() => window.mail.saveProfile({ layout: 'panes' }))
+    await page.reload()
     await page.locator('.threads').getByText('Papers for Friday').click()
     await page.getByRole('button', { name: 'Save scans.pdf' }).click()
     await page.waitForTimeout(700)

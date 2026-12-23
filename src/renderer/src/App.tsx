@@ -4,13 +4,14 @@ import {
   Pencil, PenLine, SlidersHorizontal, Tag, Trash2, Undo2, UserCheck, Volume2, VolumeX, X
 } from 'lucide-react'
 import {
-  allInboxesUnread, IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type Rsvp, type Settings, type Subscription,
+  allInboxesUnread, IMPORTANT, type AccountView, type Draft, type DraftStart, type ListQuery, type MailAction, type MessageView, type Overview, type RowFile, type Rsvp, type Settings, type Subscription,
   type SummarySettings, type SwipeAction, type ThreadRef, type ThreadRow
 } from '@shared/types'
 import { Composer } from './Composer'
 import { Boundary, Confirm, ContextMenu, Empty, ImportantMark, Skeleton, type MenuEntry, type Question } from './Common'
 import { longTime, problem, setClock24, straightThrough } from './format'
 import { BatchStrip, DraftRow, NO_SWIPES, Row, SenderCard, Subscriptions, type Swipes } from './List'
+import { FileLook } from './Look'
 import { FolderMenu, IconButton, Popover, setLaterTimes, TimeMenu } from './Menus'
 import { CantShow, Reader, type Panel, type ReplyKind } from './Reader'
 import { SettingsDialog, type Tab } from './Settings'
@@ -24,6 +25,7 @@ import { landedWords, LatestSummary, ScheduleDialog, SummaryBar, SummaryNotice }
 import { NewFolderDialog, RenameDialog, SavedSearchDialog, type Renaming } from './Labels'
 import { ASSISTANT, labelsOf, NO_NAMES, Sidebar, THREADS, type Names, type View } from './Sidebar'
 import { bySender, NewSenderHead, NewSendersNotice, senderCount, senderKey as waitingFrom, waitingSenders } from './NewSenders'
+import { plainName } from '@shared/names'
 import { folderKey, folderNicknameOf, nicknameOf, withNickname } from '@shared/nicknames'
 
 const TAKES_AWAY = ['archive', 'trash', 'spam', 'forever', 'move']
@@ -113,6 +115,8 @@ export function App(): ReactNode {
   const [view, setView] = useState<View>({ kind: 'inbox' })
   const [search, setSearch] = useState('')
   const [rows, setRows] = useState<ThreadRow[] | null>(null)
+  /** A file opened from its row in the list: over the page, whatever its row does meanwhile. */
+  const [looking, setLooking] = useState<RowFile | null>(null)
   /** The accounts a search couldn't ask about older mail. */
   const [unsearched, setUnsearched] = useState<string[]>([])
   /** The list emptied for its skeleton, so it's asked for again even when what's asked is the same. */
@@ -1553,7 +1557,8 @@ export function App(): ReactNode {
                   snooze={() => snoozeRow(row)}
                   swiped={(action) => swiped(row, action)}
                   menu={(x, y) => setMenu({ x, y, row })}
-                  drag={(event) => dragged(event, row)} />
+                  drag={(event) => dragged(event, row)}
+                  look={setLooking} say={say} />
                 </Fragment>
               ))}
               {searching && unsearched.length > 0 && (
@@ -1672,6 +1677,13 @@ export function App(): ReactNode {
             ...(renameable(sideMenu.target) ? [{ label: 'Rename…', icon: PenLine, run: () => setRenaming(renameable(sideMenu.target)) }] : []),
             { label: 'Edit Menu', icon: SlidersHorizontal, run: () => setEditingMenu(true) }
           ]} />
+      )}
+      {looking && (
+        <FileLook key={`${looking.message}-${looking.index}`} message={looking.message} index={looking.index} name={plainName(looking.name)} size={looking.size}
+          close={(said) => {
+            setLooking(null)
+            if (said) say(said)
+          }} />
       )}
       {over}
     </div>

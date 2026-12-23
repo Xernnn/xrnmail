@@ -3,8 +3,9 @@ import { plainName } from '@shared/names'
 import { openRate, sortSenders, type SenderOrder } from '@shared/senders'
 import { chipLabel, readRecipient, splitRecipients } from '@shared/recipients'
 import { Archive, BellRing, Check, Clock, DollarSign, Flag, ListChecks, Mail, MailOpen, Newspaper, OctagonAlert, Paperclip, Pin, Plane, Ticket, Trash2, Truck, Undo2, type LucideIcon } from 'lucide-react'
-import type { AccountView, Draft, Facts, MailAction, Overview, QuickAction, Subscription, SwipeAction, ThreadRow } from '@shared/types'
+import type { AccountView, Draft, Facts, MailAction, Overview, QuickAction, RowFile, Subscription, SwipeAction, ThreadRow } from '@shared/types'
 import { Avatar, Empty, ImportantMark, KIND_ICONS } from './Common'
+import { useFile } from './files'
 import { wantFaces } from './pictures'
 import { clock, comesBack, factLine, fileKind, longTime, peopleLine, problem, shortTime } from './format'
 import { IconButton } from './Menus'
@@ -48,6 +49,19 @@ function factHead(facts: Facts): { title: string; side: string } {
   }
 }
 
+/** A file under its thread's row: pressed, it opens from there. */
+function Card({ file, look, say }: { file: RowFile; look(): void; say(text: string): void }): ReactNode {
+  const { name, openable, busy, open } = useFile(file, { look, say })
+  const kind = fileKind(file.name)
+  const Icon = KIND_ICONS[kind]
+  return (
+    <button type="button" className="card" aria-label={`${openable ? 'Open' : 'Save'} ${name}`} title={name} aria-busy={busy} disabled={busy} onClick={open}>
+      <Icon className={`file-${kind}`} size={14} aria-hidden="true" />
+      <span className="card-name">{name}</span>
+    </button>
+  )
+}
+
 export function Row(props: {
   row: ThreadRow
   account: AccountView | undefined
@@ -77,6 +91,9 @@ export function Row(props: {
   swiped(action: SwipeAction): void
   menu(x: number, y: number): void
   drag(event: DragEvent): void
+  /** One of its cards pressed, for a file that's looked at here. The thread isn't opened, or read. */
+  look(file: RowFile): void
+  say(text: string): void
 }): ReactNode {
   const { row, account, own, many, bins, assistant, on, picked, open, pick, act, swiped, drag } = props
   const [shift, setShift] = useState(0)
@@ -130,6 +147,7 @@ export function Row(props: {
       case 'none': return null
     }
   }
+  const more = row.files - row.cards.length
   const shown = bins ? [] : [...new Set(props.quick)].filter((kind) => kind !== 'none')
 
   return (
@@ -148,43 +166,42 @@ export function Row(props: {
             : <Avatar name={row.fromName} address={row.fromAddress} size={44} lookUp plain={row.warned} />}
           <input type="checkbox" className="pick" aria-label={`Select ${row.subject}`} checked={picked} onClick={pick} readOnly />
         </span>
-        <button className="thread-open" onClick={(e) => (e.ctrlKey || e.metaKey || e.shiftKey ? pick(e) : open())}>
-          <span className="thread-top">
-            {unread && <span className="unread-dot" aria-hidden="true" />}
-            {unread && <span className="sr-only">Unread, </span>}
-            <span className="sender">{head ? head.title : <bdi>{plainName(names)}</bdi>}</span>
-            {!head && row.count > 1 && <span className="count">({row.count})</span>}
-            {props.snoozed && row.snoozedUntil !== null
-              ? <time className="back" dateTime={new Date(row.snoozedUntil).toISOString()}><Clock size={11} aria-hidden="true" />{comesBack(row.snoozedUntil)}</time>
-              : props.reminders && row.remind
-              ? <time className="back" dateTime={new Date(row.remind.at).toISOString()}><BellRing size={11} aria-hidden="true" />{comesBack(row.remind.at)}</time>
-              : <time dateTime={new Date(row.date).toISOString()}>{head?.side || shortTime(row.date)}</time>}
-          </span>
-          <span className="thread-mid">
-            <span className="subject">{row.subject || 'No subject'}</span>
-            {props.importance && row.important && <ImportantMark className="mark important" label="Important" />}
-            {row.starred && <Flag className="mark flag" size={13} aria-label="Flagged" />}
-            {row.pinned && <Pin className="mark pin" size={13} aria-label="Pinned" />}
-            {row.remind?.fired && <BellRing className="mark reminded" size={13} aria-label="No reply" />}
-            {row.remind && !row.remind.fired && !props.reminders && (
-              <time className="mark remind" dateTime={new Date(row.remind.at).toISOString()} title={longTime(row.remind.at)}>
-                <BellRing size={12} aria-hidden="true" />{comesBack(row.remind.at)}
-              </time>
-            )}
-            {row.attachment && <Paperclip className="mark" size={13} aria-label={files} />}
-          </span>
-          <span className="snippet">{row.facts ? factLine(row.facts) : row.snippet || ' '}</span>
-          {props.cards && row.cards.length > 0 && (
-            <span className="cards" aria-hidden="true">
-              {row.cards.map((name, i) => {
-                const kind = fileKind(name)
-                const Icon = KIND_ICONS[kind]
-                return <span className="card" key={i}><Icon className={`file-${kind}`} size={14} /><span className="card-name">{plainName(name)}</span></span>
-              })}
-              {row.files > row.cards.length && <span className="card more">+{row.files - row.cards.length}</span>}
+        <div className="thread-main">
+          <button className="thread-open" onClick={(e) => (e.ctrlKey || e.metaKey || e.shiftKey ? pick(e) : open())}>
+            <span className="thread-top">
+              {unread && <span className="unread-dot" aria-hidden="true" />}
+              {unread && <span className="sr-only">Unread, </span>}
+              <span className="sender">{head ? head.title : <bdi>{plainName(names)}</bdi>}</span>
+              {!head && row.count > 1 && <span className="count">({row.count})</span>}
+              {props.snoozed && row.snoozedUntil !== null
+                ? <time className="back" dateTime={new Date(row.snoozedUntil).toISOString()}><Clock size={11} aria-hidden="true" />{comesBack(row.snoozedUntil)}</time>
+                : props.reminders && row.remind
+                ? <time className="back" dateTime={new Date(row.remind.at).toISOString()}><BellRing size={11} aria-hidden="true" />{comesBack(row.remind.at)}</time>
+                : <time dateTime={new Date(row.date).toISOString()}>{head?.side || shortTime(row.date)}</time>}
             </span>
+            <span className="thread-mid">
+              <span className="subject">{row.subject || 'No subject'}</span>
+              {props.importance && row.important && <ImportantMark className="mark important" label="Important" />}
+              {row.starred && <Flag className="mark flag" size={13} aria-label="Flagged" />}
+              {row.pinned && <Pin className="mark pin" size={13} aria-label="Pinned" />}
+              {row.remind?.fired && <BellRing className="mark reminded" size={13} aria-label="No reply" />}
+              {row.remind && !row.remind.fired && !props.reminders && (
+                <time className="mark remind" dateTime={new Date(row.remind.at).toISOString()} title={longTime(row.remind.at)}>
+                  <BellRing size={12} aria-hidden="true" />{comesBack(row.remind.at)}
+                </time>
+              )}
+              {row.attachment && <Paperclip className="mark" size={13} aria-label={files} />}
+            </span>
+            <span className="snippet">{row.facts ? factLine(row.facts) : row.snippet || ' '}</span>
+          </button>
+          {props.cards && row.cards.length > 0 && (
+            // Between the cards it's still the row: pressed there, the thread opens.
+            <div className="cards" onClick={(e) => { if (e.target === e.currentTarget) open() }}>
+              {row.cards.map((file) => <Card key={`${file.message}-${file.index}`} file={file} look={() => props.look(file)} say={props.say} />)}
+              {more > 0 && <button type="button" className="card more" aria-label={more === 1 ? '1 more file' : `${more} more files`} onClick={open}>+{more}</button>}
+            </div>
           )}
-        </button>
+        </div>
         {(bins || shown.length > 0) && (
           <span className="row-actions">
             {bins ? <IconButton icon={Undo2} label="Move to Inbox" click={() => act({ kind: 'inbox' }, 'Moved to Inbox')} /> : shown.map(quick)}

@@ -587,8 +587,8 @@ describe('a list', () => {
 
   it('names each thread\'s people, first file and cards from its own mail only, held, hidden and binned mail left out', () => {
     const store = new Store(':memory:')
-    store.addMail(mail('Plans', { arrived: NOW - 30 * MINUTE, from: { name: 'Bo', address: 'bo@example.com' }, attachments: [file('a.pdf'), file('b.pdf')] }))
-    store.addMail(mail('Plans', { arrived: NOW - 20 * MINUTE, from: { name: 'Ada', address: 'ADA@example.com' }, attachments: [file('c.pdf')] }))
+    const first = store.addMail(mail('Plans', { arrived: NOW - 30 * MINUTE, from: { name: 'Bo', address: 'bo@example.com' }, attachments: [file('a.pdf'), file('b.pdf')] }))
+    const second = store.addMail(mail('Plans', { arrived: NOW - 20 * MINUTE, from: { name: 'Ada', address: 'ADA@example.com' }, attachments: [file('c.pdf')] }))
     store.addMail(mail('Plans', { arrived: NOW - 10 * MINUTE, from: { name: 'Ada again', address: 'ada@example.com' }, attachments: [file('d.pdf')] }))
     store.addMail(mail('Plans', { arrived: NOW - 5 * MINUTE, from: { name: 'Held', address: 'held@example.com' }, releaseAt: NOW + 60 * MINUTE }))
     store.addMail(mail('Plans', { arrived: NOW - 4 * MINUTE, from: { name: 'Draft', address: 'me@example.com' }, labels: ['\\Draft'] }))
@@ -596,7 +596,10 @@ describe('a list', () => {
     store.addMail(mail('Quiet', { arrived: NOW - 40 * MINUTE }))
     const rows = store.list({ kind: 'all' }, NOW)
     expect(rows.map((row) => [row.subject, row.people.map((p) => p.name), row.file, row.files, row.cards])).toEqual([
-      ['Plans', ['Bo', 'Ada'], 'a.pdf', 4, ['a.pdf', 'b.pdf', 'c.pdf']],
+      ['Plans', ['Bo', 'Ada'], 'a.pdf', 4, [
+        // Each says which of which message's files it is, to be opened from the list.
+        { message: first, index: 0, name: 'a.pdf', size: 1_000 }, { message: first, index: 1, name: 'b.pdf', size: 1_000 }, { message: second, index: 0, name: 'c.pdf', size: 1_000 }
+      ]],
       ['Quiet', ['Ada'], null, 0, []]
     ])
     expect(store.list({ kind: 'trash' }, NOW).map((row) => [row.subject, row.people.map((p) => p.name)])).toEqual([['Plans', ['Binned']]])

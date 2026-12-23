@@ -191,7 +191,8 @@ kept on the laptop.
   Esc closes it. PowerPoint and the older `.doc` and `.xls` aren't drawn. Any other file opens
   in the system's app only when its name and its own bytes agree it's a document, picture, sound,
   film or archive, so a program dressed up as `invoice.pdf` is saved, never opened.
-  A row in the list shows its thread's files as small cards, unless Appearance says not to.
+  A row in the list shows its thread's files as small cards, unless Appearance says not to, and one
+  opens from there, its message neither opened nor read.
 - **Windows of their own:** the last button over a thread opens it in its own window, and the
   composer's does the same for what you're writing. A thread's window follows it into Trash and back,
   and what's typed in a composer is kept when its window is closed.
