@@ -2855,6 +2855,33 @@ test('a thread\'s files show as cards under its row, and Appearance can take the
   await expect(row.getByLabel('Has attachment: report.pdf and 3 more')).toBeVisible()
 })
 
+// The cards were only drawn: pressing one opened the thread.
+test('a file opens from its card in the list, its message neither opened nor read', async () => {
+  run = await launch()
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Papers', attachment: { name: 'report.pdf', type: 'application/pdf', body: pagePdf(['Exam timetable']) }, attachments: [
+    { name: 'tool.exe', type: 'application/octet-stream', body: 'x' }, { name: 'photo.png', type: 'image/png', body: png([200, 60, 60]) }, { name: 'notes.txt', type: 'text/plain', body: 'x' }
+  ] }), { arrived: earlier(5) })
+  await signIn(run)
+  const row = page.locator('.threads .thread', { hasText: 'Papers' })
+  await row.getByRole('button', { name: 'Open report.pdf' }).click()
+  await expect(page.getByRole('dialog', { name: 'report.pdf' }).locator('.file-name')).toHaveText('report.pdf')
+  await expect.poll(() => placed(run)).toEqual({ visible: true, y: 52, whole: true })
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.look-over')).toHaveCount(0)
+  await expect.poll(() => looking(run)).toEqual([])
+  await expect(page.locator('.thread-subject')).toHaveCount(0)
+  await expect(row.locator('.unread-dot')).toBeVisible()
+
+  // What can't be opened is saved, as in its message.
+  await row.getByRole('button', { name: 'Save tool.exe' }).click()
+  await expect.poll(() => existsSync(run.savedTo)).toBe(true)
+  expect(readFileSync(run.savedTo, 'utf8').trim()).toBe('x')
+  // The rest are in the message, which their count opens.
+  await row.getByRole('button', { name: '1 more file' }).click()
+  await expect(page.locator('.thread-subject')).toHaveText('Papers')
+})
+
 test('an attachment name cannot turn itself around to show a false type', async () => {
   run = await launch()
   const { page, gmail } = run

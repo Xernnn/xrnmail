@@ -270,6 +270,9 @@ export interface Reminder {
   fired: boolean
 }
 
+/** A file as a list's row has it: which of which message's files it is. */
+export interface RowFile { message: number; index: number; name: string; size: number }
+
 export interface ThreadRow {
   account: string
   thread: string
@@ -294,8 +297,8 @@ export interface ThreadRow {
   /** Its first file, to show under the preview, and how many there are in all. */
   file: string | null
   files: number
-  /** The names of its first few files, for the cards under a row. */
-  cards: string[]
+  /** Its first few files, for the cards under a row: each opens from there. */
+  cards: RowFile[]
   /** Kept under Pinned, on this laptop. */
   pinned: boolean
   /** Muted: what lands in it is archived at once, unannounced. */

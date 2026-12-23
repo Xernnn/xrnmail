@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type {
   Address, AssistantSection, NewSender, AttachmentInfo, Draft, DraftState, Facts, HeaderDetails, LabelCount, ListQuery, MailAction, MessageView, SenderWarning,
-  Subscription, ThreadRef, ThreadRow
+  RowFile, Subscription, ThreadRef, ThreadRow
 } from '@shared/types'
 import { authenticated } from '@shared/images'
 import { ageStart, firstTerms, parseQuery, type Field, type Term } from '@shared/query'
@@ -905,9 +905,9 @@ export class Store {
    *  few queries however many rows it has. Held and hidden mail stays out of this too. */
   private whoAndWhat(refs: ThreadRef[], now: number, bin: number, outside: boolean): Map<string, ThreadPeople> {
     if (refs.length === 0) return new Map()
-    const found = new Map<string, { people: Map<string, Address>; files: AttachmentInfo[] }>()
+    const found = new Map<string, { people: Map<string, Address>; files: RowFile[] }>()
     const rows = this.all(
-      `SELECT m.account, m.thread, m.from_name, m.from_address, m.attachments
+      `SELECT m.id, m.account, m.thread, m.from_name, m.from_address, m.attachments
        FROM (SELECT DISTINCT json_extract(value, '$[0]') AS account, json_extract(value, '$[1]') AS thread FROM json_each(?)) w
        JOIN messages m ON m.account = w.account AND m.thread = w.thread
        WHERE m.release_at <= ? AND m.hidden = 0 AND m.bin = ? ${outside ? '' : `AND m.${INSIDE}`}
@@ -920,10 +920,10 @@ export class Store {
       found.set(key, thread)
       const address = String(row['from_address'])
       if (!thread.people.has(address.toLowerCase())) thread.people.set(address.toLowerCase(), { name: String(row['from_name']), address })
-      thread.files.push(...parseList<AttachmentInfo>(row['attachments']))
+      thread.files.push(...parseList<AttachmentInfo>(row['attachments']).map(({ name, size }, index) => ({ message: Number(row['id']), index, name, size })))
     }
     return new Map([...found].map(([key, { people, files }]) => [key, {
-      people: [...people.values()], file: files[0]?.name ?? null, files: files.length, cards: files.slice(0, ROW_CARDS).map((f) => f.name)
+      people: [...people.values()], file: files[0]?.name ?? null, files: files.length, cards: files.slice(0, ROW_CARDS)
     }]))
   }
 

@@ -2642,7 +2642,7 @@ describe('the sidebar', () => {
     clock = at(9, 5)
     await service.syncAll()
     const rows = service.list({ kind: 'inbox' })
-    expect(rows.map((row) => [row.subject, row.cards, row.files])).toEqual([['No files', [], 0], ['Four files', ['a.pdf', 'b.pdf', 'c.pdf'], 4]])
+    expect(rows.map((row) => [row.subject, row.cards.map((file) => file.name), row.files])).toEqual([['No files', [], 0], ['Four files', ['a.pdf', 'b.pdf', 'c.pdf'], 4]])
     expect(service.settings().attachmentCards).toBe(true)
     service.saveProfile({ attachmentCards: false })
     expect(service.settings().attachmentCards).toBe(false)

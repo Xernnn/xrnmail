@@ -9,15 +9,13 @@ import { hasMatch } from '@shared/find'
 import { imagesLoad } from '@shared/images'
 import { hintFor, type KeyCommand } from '@shared/keys'
 import { plainName } from '@shared/names'
-import { canOpenDirectly } from '@shared/openable'
-import { looksHere } from '@shared/viewers'
 import { IMPORTANT, type AccountView, type Address, type AttachmentInfo, type Facts, type MailAction, type MessageView, type Rsvp, type SenderWarning, type Settings } from '@shared/types'
 import { Avatar, Empty, ImportantMark, KIND_ICONS } from './Common'
 import { Details, type AddressActions } from './Details'
 import { FindBar } from './Find'
-import { percent, useFetching } from './files'
+import { percent, useFetching, useFile } from './files'
 import { FileLook } from './Look'
-import { comesBack, factLine, fileKind, fileSize, longTime, problem, shortTime, straightThrough, userLabels } from './format'
+import { comesBack, factLine, fileKind, fileSize, longTime, shortTime, straightThrough, userLabels } from './format'
 import { MailBody } from './MailBody'
 import { Original } from './Original'
 import { FolderMenu, IconButton, LabelMenu, Popover, TimeMenu } from './Menus'
@@ -86,31 +84,14 @@ function FactCard(props: { message: MessageView; facts: Facts; rsvp(message: num
  *  its picture fills, and its size gives way to how much of it has come. */
 function Attachment(props: { message: number; index: number; file: AttachmentInfo; look(): void; say(text: string): void }): ReactNode {
   const { message, index, file, say } = props
-  const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
+  const { name, openable, busy, save, open } = useFile({ message, index, name: file.name }, { look: props.look, say, saved: () => setSaved(true) })
   const share = useFetching(message, busy)
   useEffect(() => {
     if (!saved) return undefined
     const timer = setTimeout(() => setSaved(false), 2500)
     return () => clearTimeout(timer)
   }, [saved])
-  const name = plainName(file.name)
-  const wait = (work: Promise<void>): void => {
-    setBusy(true)
-    work.catch((e: unknown) => say(problem(e))).finally(() => setBusy(false))
-  }
-  const save = (): void => wait(window.mail.saveAttachment(message, index).then((done) => {
-    if (!done) return
-    setSaved(true)
-    say('Saved')
-  }))
-  // What can't be opened here is saved, to be opened from where it lands.
-  const openable = canOpenDirectly(name)
-  const open = (): void => {
-    if (!openable) save()
-    else if (looksHere(name)) props.look()
-    else wait(window.mail.openAttachment(message, index).then(() => undefined))
-  }
   const kind = fileKind(file.name)
   const Icon = KIND_ICONS[kind]
   const SaveIcon = saved ? Check : Download
