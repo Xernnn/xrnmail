@@ -53,7 +53,8 @@ export interface StoredMail {
   warnings: SenderWarning[]
   /** What its headers say about where it came from, for its details. Null when they couldn't be read. */
   details?: HeaderDetails | null
-  /** What the mail rules did with it that only this laptop knows of: `RULE_QUIET` and the rest. */
+  /** What the mail rules did with it that only this laptop knows of, `RULE_QUIET` and the rest, and
+   *  whether it carries a sign-in code, `HAS_CODE`. */
   byRule?: number
   /** Held out of the inbox as from a new sender, until they're accepted (New senders). */
   screened?: boolean
@@ -76,6 +77,9 @@ export const RULE_QUIET = 1
 export const RULE_SUMMARY = 2
 /** A rule let it straight through. */
 export const RULE_STRAIGHT = 4
+/** No rule's doing: it carries a sign-in code, so no batch holds it. Beside what the rules said
+ *  because a new timetable reads both, and the code itself isn't kept apart from the mail. */
+export const HAS_CODE = 8
 
 export interface HeldMail {
   account: string
@@ -84,6 +88,8 @@ export interface HeldMail {
   labels: string[]
   /** What a rule said about when it lands, which a new timetable keeps to. */
   rule: 'summary' | 'straight' | null
+  /** It carries a sign-in code, so a new timetable doesn't put it back to waiting. */
+  code: boolean
 }
 
 /** A message in the inbox, as a rule reads it. */
@@ -1877,7 +1883,8 @@ export class Store {
           arrived: Number(row['arrived']),
           fromAddress: String(row['from_address']),
           labels: parseList<string>(row['labels']),
-          rule: byRule & RULE_SUMMARY ? 'summary' : byRule & RULE_STRAIGHT ? 'straight' : null
+          rule: byRule & RULE_SUMMARY ? 'summary' : byRule & RULE_STRAIGHT ? 'straight' : null,
+          code: (byRule & HAS_CODE) > 0
         })
         this.db.prepare('UPDATE messages SET release_at = ?, summary = ? WHERE id = ?').run(hold.at, hold.summary ? 1 : 0, Number(row['id']))
       }

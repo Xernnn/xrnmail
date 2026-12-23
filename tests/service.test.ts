@@ -225,6 +225,46 @@ describe('a day of batches', () => {
     expect(service.list({ kind: 'inbox' })).toHaveLength(1)
   })
 
+  const CODE = 'Your verification code is 482913. It expires in 10 minutes.'
+  const arriveCode = async (hour: number, minute: number, from = 'Example <no-reply@accounts.example>', text = CODE): Promise<void> => {
+    gmail.add(rawMail({ subject: 'Your verification code', from, text }), { arrived: new Date(at(hour, minute)) })
+    clock = at(hour, minute + 1)
+    await service.tick()
+    await service.syncAll()
+  }
+
+  it('a sign-in code comes at once, told of like any, while the rest waits', async () => {
+    await arrive('News', 10, 20)
+    await arriveCode(10, 30)
+    expect(service.overview().held).toBe(1)
+    expect(service.list({ kind: 'inbox' }).map((r) => r.subject)).toEqual(['Your verification code'])
+    expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ subject: 'Your verification code' })]])
+  })
+
+  it('a new timetable never puts a code back to waiting', async () => {
+    await arriveCode(10, 30)
+    service.saveBatch({ ...service.settings().batch, times: ['15:00'] })
+    expect(service.overview().held).toBe(0)
+    expect(service.list({ kind: 'inbox' })).toHaveLength(1)
+    // Its sender in the Summary, a code waits for that, and taken out it doesn't wait for a batch.
+    service.saveSummary({ senders: ['no-reply@shop.example'], every: 'daily', time: '18:00', day: 1, chosen: true })
+    await arriveCode(10, 40, 'Shop <no-reply@shop.example>')
+    expect(service.overview()).toMatchObject({ held: 0, summary: { held: 1 } })
+    expect(service.list({ kind: 'inbox' })).toHaveLength(1)
+    service.saveSummary({ senders: [] })
+    expect(service.overview()).toMatchObject({ held: 0, summary: { held: 0 } })
+    expect(service.list({ kind: 'inbox' })).toHaveLength(2)
+  })
+
+  it('a code from a muted sender or a new one is there at once, and as untold of as ever', async () => {
+    service.saveProfile({ muted: ['no-reply@accounts.example'], newSenders: true })
+    await arriveCode(10, 30)
+    await arriveCode(10, 40, 'Shop <no-reply@shop.example>')
+    expect(service.list({ kind: 'inbox' }).map((r) => r.people[0]?.address)).toEqual(['no-reply@accounts.example'])
+    expect(store.screenedRows().map((m) => m.from)).toEqual(['no-reply@shop.example'])
+    expect(landed).not.toHaveBeenCalled()
+  })
+
   it('adding a VIP frees what they already sent', async () => {
     await arrive('Urgent', 10, 30, 'Ada <ada@example.com>')
     await arrive('Other', 10, 40, 'Bob <bob@example.com>')
