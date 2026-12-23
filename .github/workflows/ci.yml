@@ -44,7 +44,14 @@ jobs:
   ui:
     # Drives the built app through Playwright (e2e/) against the fake Gmail and
     # SMTP servers in tests/. It needs a display: xvfb-run gives it a virtual one.
+    # Each test starts an app of its own, and 174 of them one after another took
+    # 13 minutes, so four runners take a quarter each. A failure in one doesn't
+    # stop the others: every test that fails shows in one run.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
 
@@ -56,7 +63,7 @@ jobs:
       - run: npm ci
 
       - name: UI tests
-        run: xvfb-run -a npm run test:e2e
+        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.part }}/4
 
   server:
     # xrnmail-sync, the settings service the laptop and the phone share. On the oldest and newest
