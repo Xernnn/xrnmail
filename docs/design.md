@@ -418,7 +418,9 @@ the desktop's notification server through `notify-send` with Open, Archive and M
 server can be restarted or swapped). notify-send waits on the bus and prints the action chosen, and
 because it's the connection that sent the notice, it hears servers that tell only that connection
 (dunst, Plasma) as well as those that tell everyone (mako, Quickshell); a `gdbus monitor` beside a
-one-off `gdbus call` would miss the first kind. Archive and Mark read go through `act`, as the
+one-off `gdbus call` would miss the first kind. Mail with a sign-in code has Copy too, with the
+code on it, which goes to `wl-copy` marked sensitive (Electron's clipboard where that fails).
+Archive and Mark read go through `act`, as the
 thread's buttons do, so they work with the window closed. A notice for several messages, a Summary's,
 and any desktop without notify-send, gdbus or actions keep Electron's plain notice, whose click opens
 the window. Both programs run without a shell, the words after `--`, and the body has `&`, `<` and `>`
@@ -526,11 +528,21 @@ sender can write what they like there.
   anything early. Going live, or adding a sender to the straight-through list, does, and the hub
   hears at once that nothing is waiting.
 
+### Sign-in codes
+
+`signInCode` (`codes.ts`) finds the code a message carries, from its subject and the words the parser
+has made of it by then, HTML-only mail's too, so nothing more is fetched. It's strict, since a voucher
+let through is worse than a code that waits: a phrase that names a sign-in code has to lead to the
+number. The phone's `Codes.kt` is the same, and both suites hold the same samples. That a message has
+one is kept with it (`HAS_CODE`, in `by_rule`), for `retime`. The Summary still holds its senders' mail,
+New senders and Mute keep theirs as before, and nothing logs a code.
+
 ### The Subscription Summary
 
 `holdOf` decides a message's moment, in this order: mail that never waits (from before the account,
 not in the inbox, your own) is there at once; a sender in the Summary waits for its next time, daily
-or on its weekday; one let straight through doesn't wait; everyone else waits for the next batch.
+or on its weekday; one let straight through doesn't wait, nor does mail with a sign-in code in it;
+everyone else waits for the next batch.
 Named in both lists, the narrower naming wins: an address in one beats its @domain in the other, so
 a newsletter domain can wait for the Summary while one writer there comes straight through, and the
 other way round. The same address can't be in both, since adding to one takes it off the other; from

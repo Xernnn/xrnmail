@@ -1,11 +1,12 @@
 import type { MailAction } from '@shared/types'
-import { applied, labelsOf } from './actions'
+import { applied, INBOX, labelsOf } from './actions'
 import type { Sorted } from './assistant'
 import { holdOf, type BatchRules } from './batches'
+import { signInCode } from './codes'
 import { NO_DETAILS } from './details'
 import { checkedBy, MAX_SOURCE, parseMail, type ParsedMail, type Receiver } from './parse'
 import { threadOf, type MailboxRef, type MailSource, type RemoteMail } from './source'
-import { RULE_QUIET, RULE_STRAIGHT, RULE_SUMMARY, type Store, type StoredMail } from './store'
+import { HAS_CODE, RULE_QUIET, RULE_STRAIGHT, RULE_SUMMARY, type Store, type StoredMail } from './store'
 
 const CHUNK = 40
 const DAY_MS = 86_400_000
@@ -113,7 +114,9 @@ export async function toStored(remote: RemoteMail, box: MailboxRef, gmail: boole
   // Filed away by a rule, it's there at once, as what a filter on the server files away is.
   const state = { id: 0, box: box.id, labels, seen: remote.seen, flagged: remote.flagged, hidden: false }
   const after = (ruled?.changes ?? []).reduce(applied, state).labels
-  const hold = holdOf({ arrived: remote.arrived, fromAddress: mail.from.address, labels: after, rule: ruled?.hold }, options.email, holdFrom, rules)
+  // Only new mail in the inbox can wait, so only that is read for a code.
+  const code = mail !== UNREADABLE && remote.arrived > holdFrom && after.includes(INBOX) && signInCode(mail.subject, mail.text) !== null
+  const hold = holdOf({ arrived: remote.arrived, fromAddress: mail.from.address, labels: after, rule: ruled?.hold, code }, options.email, holdFrom, rules)
   const byRule = !ruled ? 0 : (ruled.quiet ? RULE_QUIET : 0) | (ruled.hold === 'summary' ? RULE_SUMMARY : ruled.hold === 'straight' ? RULE_STRAIGHT : 0)
   const stored: StoredMail = {
     account: options.account,
@@ -146,7 +149,7 @@ export async function toStored(remote: RemoteMail, box: MailboxRef, gmail: boole
     facts: sorted.facts,
     warnings: checked.warnings,
     details: mail === UNREADABLE ? null : checked.details,
-    byRule
+    byRule: byRule | (code ? HAS_CODE : 0)
   }
   if (ruled) rulings.set(stored, ruled)
   if (options.screens?.(stored, after, holdFrom, ruled)) stored.screened = true

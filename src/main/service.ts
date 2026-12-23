@@ -16,6 +16,7 @@ import { applied, binOf, endsSnooze, INBOX, labelsOf, reachesBins, takesAway, to
 import { sortMail } from './assistant'
 import { sniff } from './avatars'
 import { dayKey, holdOf, isTime, isVip, nextBatchAfter, nextSummaryAfter, type BatchRules } from './batches'
+import { signInCode } from './codes'
 import { draftCopy, escapeHtml, withBccSelf, forwardSubject, outgoing, parseMailto, placePictures, quoteOf, replySubject, replyTargets, type SignedWith } from './compose'
 import { MAX_DRAFT_BYTES, type DraftFiles } from './draft-files'
 import { replyIcs } from './invite'
@@ -175,6 +176,8 @@ export interface DomainRecords {
 export interface Landed extends ThreadRef {
   from: string
   subject: string
+  /** The sign-in code in it, if it carries one. */
+  code?: string
 }
 
 export interface ServiceDeps {
@@ -1271,11 +1274,15 @@ export class MailService {
           if (ruled && (ruled.quiet || !left)) return
           const labels = left?.labels ?? mail.labels
           const seen = left?.seen ?? mail.seen
-          if (!isVip(mail.from.address, current.muted) && this.worthTelling(labels, mail.from.address, seen, email, mail.focused) && mail.releaseAt <= this.lastTick) {
+          // Mail that waited and has landed since the last tick is the next tick's to tell of. Mail that
+          // never waited is no tick's, however lately it came.
+          const mine = mail.releaseAt <= mail.arrived || mail.releaseAt <= this.lastTick
+          if (!isVip(mail.from.address, current.muted) && this.worthTelling(labels, mail.from.address, seen, email, mail.focused) && mine) {
             if (mail.summary) summed.push(mail.from.name || mail.from.address)
             else {
               fresh++
-              preview = { from: mail.from.name || mail.from.address, subject: mail.subject, account: email, thread: mail.thread }
+              const code = signInCode(mail.subject, mail.text)
+              preview = { from: mail.from.name || mail.from.address, subject: mail.subject, account: email, thread: mail.thread, ...(code && { code }) }
             }
           }
         }

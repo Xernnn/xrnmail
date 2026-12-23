@@ -34,7 +34,8 @@ kept on the laptop.
 - **As it arrives, or in batches:** one switch in Settings, Batches. As it arrives, new mail shows within
   seconds of your mail service having it, and so does what you do on your phone. In batches, new inbox
   mail waits for the next slot (09:00, 13:00, 17:00 by default), and waiting mail stays out of the
-  list, threads and search until then. Switching keeps your times for coming back to. See
+  list, threads and search until then. Mail with a sign-in code in it comes at once, and its notice has
+  a button that copies the code. Switching keeps your times for coming back to. See
   [Live mail](#live-mail).
 - **Straight through:** addresses or whole @domains that skip the wait, set in Settings or from a
   message's menu.

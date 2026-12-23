@@ -35,6 +35,8 @@ export interface Arrival {
   labels: string[]
   /** A mail rule's say: the Summary, or straight through, whoever sent it. */
   rule?: 'summary' | 'straight' | null
+  /** It carries a sign-in code (`codes.ts`), which is no use by the next batch. */
+  code?: boolean
 }
 
 export const isTime = (text: string): boolean => TIME.test(text)
@@ -92,7 +94,8 @@ export function closeness(address: string, list: string[]): number {
  * Summary waits for the Summary, whatever the batches say, and one let straight through doesn't
  * wait; named in both, by an address in one and its @domain in the other, the address is the
  * narrower choice and wins. A mail rule that said which beats both lists, since it was made for
- * this one message. Everyone else waits for the next batch.
+ * this one message. A sign-in code from anyone the Summary doesn't hold is there at once. Everyone
+ * else waits for the next batch.
  */
 export function holdOf(mail: Arrival, ownAddress: string, holdFrom: number, rules: BatchRules): Hold {
   const now = { at: mail.arrived, summary: false }
@@ -104,7 +107,7 @@ export function holdOf(mail: Arrival, ownAddress: string, holdFrom: number, rule
   const summary = rules.summary ? closeness(mail.fromAddress, rules.summary.senders) : 0
   const straight = closeness(mail.fromAddress, rules.vip)
   if (rules.summary && summary > 0 && summary >= straight) return { at: nextSummaryAfter(mail.arrived, rules.summary), summary: true }
-  if (straight > 0) return now
+  if (straight > 0 || mail.code) return now
   return { at: nextBatchAfter(mail.arrived, rules.times) ?? mail.arrived, summary: false }
 }
 

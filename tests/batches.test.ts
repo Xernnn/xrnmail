@@ -54,6 +54,9 @@ describe('releaseAt', () => {
   it('a VIP skips the wait', () => {
     expect(releaseAt(mail(), 'me@x.com', HOLD_FROM, { ...RULES, vip: ['@example.com'] })).toBe(at(6, 10))
   })
+  it('mail with a sign-in code never waits for a batch', () => {
+    expect(releaseAt(mail({ code: true }), 'me@x.com', HOLD_FROM, RULES)).toBe(at(6, 10))
+  })
   it('batching off shows everything', () => {
     expect(releaseAt(mail(), 'me@x.com', HOLD_FROM, { times: [], vip: [] })).toBe(at(6, 10))
   })
@@ -91,6 +94,13 @@ describe('the Summary', () => {
     expect(holdOf(mail('news@shop.example'), 'me@x.com', HOLD_FROM, { times: [], vip: [], summary: DAILY })).toEqual({ at: at(7, 8), summary: true })
     expect(holdOf(mail('news@shop.example'), 'me@x.com', HOLD_FROM, { ...RULES, vip: ['@shop.example'], summary: DAILY })).toEqual({ at: at(7, 8), summary: true })
   })
+  it('a sign-in code waits for the Summary when its sender or a mail rule says so', () => {
+    const rules = { ...RULES, summary: DAILY }
+    expect(holdOf(mail('news@shop.example', { code: true }), 'me@x.com', HOLD_FROM, rules)).toEqual({ at: at(7, 8), summary: true })
+    expect(holdOf(mail('ada@example.com', { code: true, rule: 'summary' }), 'me@x.com', HOLD_FROM, rules)).toEqual({ at: at(7, 8), summary: true })
+    expect(holdOf(mail('ada@example.com', { code: true }), 'me@x.com', HOLD_FROM, rules)).toEqual({ at: at(6, 10), summary: false })
+  })
+
   it('lets an address through that its whole @domain would hold, since the address is the narrower choice', () => {
     // @letters.example is in the Summary, and one writer there is let straight through.
     const rules = { ...RULES, vip: ['editor@letters.example'], summary: DAILY }
