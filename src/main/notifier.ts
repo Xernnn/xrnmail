@@ -1,8 +1,8 @@
-import { execFile, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import type { ThreadRef } from '@shared/types'
 
 /**
- * New-mail notices on Linux with Archive and Mark read on them, and the sound. Electron's Notification
+ * New-mail notices on Linux with Archive and Mark read on them (and Copy, for a sign-in code), and the sound. Electron's Notification
  * has no actions on Linux, so a notice for one message goes to the desktop's notification server
  * through notify-send, which waits on the bus for the button pressed and says which. It's the one
  * connection that asked, so servers that tell only that connection (dunst, Plasma) are heard as well
@@ -17,11 +17,16 @@ export interface Runner {
   run(file: string, args: string[], ms: number): Promise<string>
   /** Starts [file] and leaves it running: what it wrote once it ends, and a way to end it first. */
   start(file: string, args: string[]): { ended: Promise<string>; stop(): void }
+  /** Runs [file] with [input] on its standard input, and nothing read back: it may leave a program of
+   *  its own behind. Rejects if it couldn't, or said it hadn't. */
+  give(file: string, args: string[], input: string, ms: number): Promise<void>
 }
 
 export interface Preview extends ThreadRef {
   from: string
   subject: string
+  /** The sign-in code in it, for a button that copies it. */
+  code?: string
 }
 
 export interface NoticeDeps {
@@ -44,6 +49,8 @@ export interface NoticeDeps {
   plainSummary(count: number, senders: string[], open: () => void): void
   /** Archive or Mark read, as the thread's own buttons do. */
   act(ref: ThreadRef, action: 'archive' | 'read'): void
+  /** Electron's clipboard, for a desktop without wl-copy. */
+  copy(text: string): void
   /** The window, with the thread open when there's one. */
   open(ref?: ThreadRef): void
   openSummary(): void
@@ -52,6 +59,9 @@ export interface NoticeDeps {
 
 const NOTIFY_SEND = 'notify-send'
 const GDBUS = 'gdbus'
+/** wl-clipboard's: it needs no window in front, which Electron's own does on Wayland, and it can mark
+ *  what it copies as sensitive, so clipboard histories leave it out. */
+const WL_COPY = 'wl-copy'
 /** How long a capabilities answer is trusted: the server can be restarted, or swapped for another. */
 const CAPABILITIES_MS = 10 * 60_000
 const ASK_MS = 2_000
@@ -66,14 +76,15 @@ const MARKUP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' 
  *  subject is a stranger's words. The title is always plain text. */
 export const asText = (text: string): string => text.replace(/[&<>]/g, (c) => MARKUP[c] ?? c)
 
-/** What notify-send is run with for one message: Open (a click on the notice), Archive and Mark read,
+/** What notify-send is run with for one message: Open (a click on the notice), Copy with the code
+ *  on it if there is one, Archive and Mark read,
  *  and the words after `--`, so a subject starting with a dash is still words. A [quiet] one asks the
  *  server for no sound of its own. */
 export function noticeArgs(preview: Preview, icon: string, quiet = false): string[] {
   return [
     ...(quiet ? ['--urgency=low', '--hint=boolean:suppress-sound:true'] : []),
     '--app-name=xrnmail', `--icon=${icon}`, '--category=email.arrived', '--hint=string:desktop-entry:xrnmail',
-    '--action=default=Open', '--action=archive=Archive', '--action=read=Mark read',
+    '--action=default=Open', ...(preview.code ? [`--action=copy=Copy ${preview.code}`] : []), '--action=archive=Archive', '--action=read=Mark read',
     '--', preview.from || 'xrnmail', asText(preview.subject || 'No subject')
   ]
 }
@@ -187,6 +198,11 @@ export class Notices {
     return actions
   }
 
+  /** The code goes in on standard input: a program's arguments can be read by any other. */
+  private copy(code: string): void {
+    this.deps.runner.give(WL_COPY, ['--type', 'text/plain', '--sensitive'], code, ASK_MS).catch(() => this.deps.copy(code))
+  }
+
   private show(preview: Preview, quiet: boolean, instead: () => void): void {
     const started = this.now()
     const ref = { account: preview.account, thread: preview.thread }
@@ -198,6 +214,7 @@ export class Notices {
     running.ended.then((said) => {
       const chosen = said.trim().split('\n').at(-1)
       if (chosen === 'archive' || chosen === 'read') this.deps.act(ref, chosen)
+      else if (chosen === 'copy' && preview.code) this.copy(preview.code)
       else if (chosen === 'default') this.deps.open(ref)
     }, () => {
       if (stopped) return
@@ -222,5 +239,12 @@ export const systemRunner: Runner = {
       child = execFile(file, args, { maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))))
     })
     return { ended, stop: () => void child?.kill() }
-  }
+  },
+  give: (file, args, input, ms) => new Promise((resolve, reject) => {
+    const child = spawn(file, args, { stdio: ['pipe', 'ignore', 'ignore'], timeout: ms, windowsHide: true })
+    child.on('error', reject)
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${file} ended with ${code}`))))
+    child.stdin.on('error', () => undefined) // it ended without reading it, which its exit says
+    child.stdin.end(input)
+  })
 }

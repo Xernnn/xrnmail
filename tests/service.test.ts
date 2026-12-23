@@ -233,12 +233,12 @@ describe('a day of batches', () => {
     await service.syncAll()
   }
 
-  it('a sign-in code comes at once, told of like any, while the rest waits', async () => {
+  it('a sign-in code comes at once, told of with the code, while the rest waits', async () => {
     await arrive('News', 10, 20)
     await arriveCode(10, 30)
     expect(service.overview().held).toBe(1)
     expect(service.list({ kind: 'inbox' }).map((r) => r.subject)).toEqual(['Your verification code'])
-    expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ subject: 'Your verification code' })]])
+    expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ subject: 'Your verification code', code: '482913' })]])
   })
 
   // The clock ticks every few seconds, and a sync the server called for can be done before the next one.
@@ -252,6 +252,22 @@ describe('a day of batches', () => {
     clock += 1_000
     await service.tick()
     expect(landed).toHaveBeenCalledTimes(1)
+  })
+
+  it('a code in mail that is only HTML is found too', async () => {
+    gmail.add(rawMail({ subject: 'Example', html: '<style>p{color:#123456}</style><p>Your sign-in code</p><table><tr><td>482 913</td></tr></table>' }), { arrived: new Date(at(10, 30)) })
+    clock = at(10, 31)
+    await service.tick()
+    await service.syncAll()
+    expect(landed.mock.calls).toEqual([[1, expect.objectContaining({ code: '482913' })]])
+  })
+
+  it('several codes at once are one notice, with none of them on it', async () => {
+    for (const minute of [30, 31]) gmail.add(rawMail({ subject: 'Your verification code', text: CODE }), { arrived: new Date(at(10, minute)) })
+    clock = at(10, 32)
+    await service.tick()
+    await service.syncAll()
+    expect(landed.mock.calls).toEqual([[2, undefined]])
   })
 
   it('a new timetable never puts a code back to waiting', async () => {

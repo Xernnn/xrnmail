@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { hasActions, noticeArgs, Notices, serverName, type NoticeDeps, type Runner } from '../src/main/notifier'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { hasActions, noticeArgs, Notices, serverName, systemRunner, type NoticeDeps, type Runner } from '../src/main/notifier'
 
 const CAPABILITIES = "(['actions', 'body', 'body-markup', 'icon-static', 'persistence'],)\n"
 const ref = { account: 'me@example.com', thread: 't1' }
@@ -7,10 +10,15 @@ const preview = { ...ref, from: 'Mai Tran', subject: 'Venue moved to the Harbour
 
 /** A runner that runs nothing: it notes what would have been run, and answers as told. Never the
  *  real gdbus or notify-send, which would show a notice on the desktop running the tests. */
-function fakeRunner(answer: (file: string, args: string[]) => Promise<string> = async () => CAPABILITIES) {
+function fakeRunner(answer: (file: string, args: string[]) => Promise<string> = async () => CAPABILITIES, wlCopy = true) {
   const ran: [string, string[]][] = []
   const started: { file: string; args: string[]; say(output: string): void; fail(): void; stopped: boolean }[] = []
+  const given: { file: string; args: string[]; input: string }[] = []
   const runner: Runner = {
+    give: async (file, args, input) => {
+      given.push({ file, args, input })
+      if (!wlCopy) throw new Error('spawn wl-copy ENOENT')
+    },
     run: (file, args) => {
       ran.push([file, args])
       return answer(file, args)
@@ -27,7 +35,7 @@ function fakeRunner(answer: (file: string, args: string[]) => Promise<string> = 
       return { ended, stop: () => { one.stopped = true; fail() } }
     }
   }
-  return { runner, ran, started }
+  return { runner, ran, started, given }
 }
 
 function notices(runner: Runner, extra: Partial<NoticeDeps> = {}) {
@@ -39,6 +47,7 @@ function notices(runner: Runner, extra: Partial<NoticeDeps> = {}) {
     sound: () => false,
     plain: vi.fn<NoticeDeps['plain']>(),
     plainSummary: vi.fn<NoticeDeps['plainSummary']>(),
+    copy: vi.fn<NoticeDeps['copy']>(),
     act: vi.fn<NoticeDeps['act']>(),
     open: vi.fn<NoticeDeps['open']>(),
     openSummary: vi.fn<NoticeDeps['openSummary']>()
@@ -75,6 +84,41 @@ describe('a notice for one new message, on Linux', () => {
     await settle()
     expect(deps.act.mock.calls).toEqual([[{ account: ref.account, thread: 't0' }, 'archive'], [{ account: ref.account, thread: 't1' }, 'read']])
     expect(deps.open.mock.calls).toEqual([[{ account: ref.account, thread: 't2' }]])
+  })
+
+  it("has the sign-in code on a button first, which copies it marked sensitive and leaves the mail as it is", async () => {
+    const { runner, started, given } = fakeRunner()
+    const { deps, notices: shown } = notices(runner)
+    shown.landed(1, { ...preview, code: '482913' })
+    await settle()
+    expect(started[0]?.args.filter((arg) => arg.startsWith('--action'))).toEqual(['--action=default=Open', '--action=copy=Copy 482913', '--action=archive=Archive', '--action=read=Mark read'])
+    started[0]?.say('copy\n')
+    await settle()
+    // On its standard input: what a program is run with can be read by any other.
+    expect(given).toEqual([{ file: 'wl-copy', args: ['--type', 'text/plain', '--sensitive'], input: '482913' }])
+    expect([deps.copy, deps.act, deps.open].map((f) => f.mock.calls.length)).toEqual([0, 0, 0])
+  })
+
+  it("copies through Electron's clipboard where wl-copy can't", async () => {
+    const { runner, started } = fakeRunner(undefined, false)
+    const { deps, notices: shown } = notices(runner)
+    shown.landed(1, { ...preview, code: '482913' })
+    await settle()
+    started[0]?.say('copy\n')
+    await settle()
+    expect(deps.copy).toHaveBeenCalledExactlyOnceWith('482913')
+  })
+
+  it('gives a program its input and hears whether it went well', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xrnmail-give-'))
+    try {
+      await systemRunner.give('tee', [join(dir, 'given')], '482913', 5_000)
+      expect(readFileSync(join(dir, 'given'), 'utf8')).toBe('482913')
+      await expect(systemRunner.give('false', [], '482913', 5_000)).rejects.toThrow('false ended with 1')
+      await expect(systemRunner.give(join(dir, 'missing'), [], '482913', 5_000)).rejects.toThrow('ENOENT')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   // A subject is a stranger's words: a notification server may read markup in the body, and a word

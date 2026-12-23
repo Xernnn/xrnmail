@@ -919,6 +919,7 @@ void app.whenReady().then(() => {
         // The thread, or its account, went in the meantime.
       }
     },
+    copy: (text) => clipboard.writeText(text),
     open: (ref) => {
       showWindow()
       if (ref) window?.webContents.send('open-thread', ref)

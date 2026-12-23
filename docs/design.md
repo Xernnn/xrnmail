@@ -418,7 +418,9 @@ the desktop's notification server through `notify-send` with Open, Archive and M
 server can be restarted or swapped). notify-send waits on the bus and prints the action chosen, and
 because it's the connection that sent the notice, it hears servers that tell only that connection
 (dunst, Plasma) as well as those that tell everyone (mako, Quickshell); a `gdbus monitor` beside a
-one-off `gdbus call` would miss the first kind. Archive and Mark read go through `act`, as the
+one-off `gdbus call` would miss the first kind. Mail with a sign-in code has Copy too, with the
+code on it, which goes to `wl-copy` marked sensitive (Electron's clipboard where that fails).
+Archive and Mark read go through `act`, as the
 thread's buttons do, so they work with the window closed. A notice for several messages, a Summary's,
 and any desktop without notify-send, gdbus or actions keep Electron's plain notice, whose click opens
 the window. Both programs run without a shell, the words after `--`, and the body has `&`, `<` and `>`
