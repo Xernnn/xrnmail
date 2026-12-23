@@ -1,12 +1,17 @@
 import type { Worker } from 'node:worker_threads'
-import { parseMail, type ParsedMail } from './parse'
+import { attachmentsOf, parseMail, type ParsedMail, type WholeAttachment } from './parse'
 
 interface Job {
   source: Buffer
-  resolve(mail: ParsedMail): void
+  /** Its files are wanted, not the mail. */
+  files: boolean
+  resolve(answer: unknown): void
   reject(e: Error): void
   timer: NodeJS.Timeout | null
 }
+
+/** The same work on this thread, for when there's no other. */
+const readHere = (source: Buffer, files: boolean): Promise<unknown> => (files ? attachmentsOf(source) : parseMail(source))
 
 /** How long a message may take to be read on the thread. A large newsletter takes a fraction of a
  *  second; past this the thread is taken to be stuck on it. */
@@ -26,15 +31,25 @@ export class Parser {
 
   constructor(private readonly start: () => Worker, private readonly limit = PARSE_MS) {}
 
-  readonly parse = (source: Buffer): Promise<ParsedMail> => {
+  readonly parse = (source: Buffer): Promise<ParsedMail> => this.ask(source, false) as Promise<ParsedMail>
+
+  /** A whole message's attachments. A big one's take most of a second to decode, which here would
+   *  hold every window still while a file is being opened. */
+  readonly files = async (source: Buffer): Promise<WholeAttachment[]> => {
+    const found = (await this.ask(source, true)) as WholeAttachment[]
+    // Bytes come back from the thread as plain arrays.
+    return found.map((file) => ({ ...file, content: Buffer.from(file.content.buffer, file.content.byteOffset, file.content.byteLength) }))
+  }
+
+  private ask(source: Buffer, files: boolean): Promise<unknown> {
     const worker = this.ready()
-    if (!worker) return parseMail(source)
+    if (!worker) return readHere(source, files)
     const id = this.next++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.stuck(id), this.limit)
       timer.unref?.()
-      this.waiting.set(id, { source, resolve, reject, timer })
-      worker.postMessage({ id, source })
+      this.waiting.set(id, { source, files, resolve, reject, timer })
+      worker.postMessage({ id, source, files })
     })
   }
 
@@ -59,7 +74,7 @@ export class Parser {
     }
     for (const other of left) {
       if (other.timer) clearTimeout(other.timer)
-      this.parse(other.source).then(other.resolve, other.reject)
+      this.ask(other.source, other.files).then(other.resolve, other.reject)
     }
   }
 
@@ -82,12 +97,12 @@ export class Parser {
     }
     // It never keeps the app open by itself.
     worker.unref()
-    worker.on('message', (answer: { id: number; mail?: ParsedMail; error?: string }) => {
+    worker.on('message', (answer: { id: number; answer?: unknown; error?: string }) => {
       const job = this.waiting.get(answer.id)
       if (!job) return
       this.waiting.delete(answer.id)
       if (job.timer) clearTimeout(job.timer)
-      if (answer.mail) job.resolve(answer.mail)
+      if (answer.answer) job.resolve(answer.answer)
       else job.reject(new Error(answer.error ?? "This message couldn't be read."))
     })
     const lost = (): void => {
@@ -98,7 +113,7 @@ export class Parser {
       this.waiting.clear()
       for (const job of left) {
         if (job.timer) clearTimeout(job.timer)
-        parseMail(job.source).then(job.resolve, job.reject)
+        readHere(job.source, job.files).then(job.resolve, job.reject)
       }
     }
     worker.on('error', lost)

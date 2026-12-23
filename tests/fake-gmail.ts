@@ -25,6 +25,8 @@ export interface FakeOptions {
   token?: string
   /** Refuses a longer command line, as servers do. RFC 7162 asks clients to stay under 8192 octets. */
   maxLine?: number
+  /** A far or slow server: a message's bytes go out this many at a time, this many ms apart. */
+  trickle?: { bytes: number; ms: number }
 }
 
 export interface FakeBox {
@@ -438,7 +440,7 @@ export class FakeGmail {
         return this.search(socket, tag, inline.slice(inline.indexOf(' ') + 1), full === 'UID SEARCH')
       case 'FETCH':
       case 'UID FETCH':
-        return this.fetch(socket, tag, rest, full === 'UID FETCH')
+        return this.options.trickle ? this.trickle(socket, tag, rest, full === 'UID FETCH') : this.fetch(socket, tag, rest, full === 'UID FETCH')
       case 'UID STORE':
         return this.store(socket, tag, rest)
       case 'UID MOVE':
@@ -550,9 +552,25 @@ export class FakeGmail {
     socket.write(`* SEARCH ${hits.join(' ')}\r\n${tag} OK SEARCH done\r\n`)
   }
 
-  private fetch(socket: Socket, tag: string, rest: string, byUid: boolean): void {
+  /** The same answer, sent in pieces. */
+  private trickle(socket: Socket, tag: string, rest: string, byUid: boolean): void {
+    const { bytes, ms } = this.options.trickle ?? { bytes: 1, ms: 0 }
+    const parts: Buffer[] = []
+    this.fetch(socket, tag, rest, byUid, (part) => void parts.push(Buffer.from(part)))
+    const answer = Buffer.concat(parts)
+    let at = 0
+    const send = (): void => {
+      if (socket.destroyed) return
+      socket.write(answer.subarray(at, at + bytes))
+      at += bytes
+      if (at < answer.length) setTimeout(send, ms)
+    }
+    send()
+  }
+
+  private fetch(socket: Socket, tag: string, rest: string, byUid: boolean, write: (part: string | Buffer) => void = (part) => void socket.write(part)): void {
     const parts = /^(?:UID )?FETCH (\S+) \((.*?)\)(?: \(CHANGEDSINCE (\d+)\))?$/i.exec(rest)
-    if (!parts) return void socket.write(`${tag} BAD fetch\r\n`)
+    if (!parts) return write(`${tag} BAD fetch\r\n`)
     const [, range = '', items = '', changed] = parts
     const box = this.selected(socket)
     const top = box.mails.at(-1)?.uid ?? 0
@@ -579,26 +597,26 @@ export class FakeGmail {
         const end = mail.raw.indexOf('\r\n\r\n')
         const lines = mail.raw.subarray(0, end < 0 ? mail.raw.length : end).toString('latin1').split(/\r\n(?![ \t])/)
         const kept = Buffer.from(`${lines.filter((line) => names.has(line.slice(0, line.indexOf(':')).trim().toLowerCase())).map((line) => `${line}\r\n`).join('')}\r\n`, 'latin1')
-        socket.write(`${head} BODY[HEADER.FIELDS (${fields})] {${kept.length}}\r\n`)
-        socket.write(kept)
-        socket.write(')\r\n')
+        write(`${head} BODY[HEADER.FIELDS (${fields})] {${kept.length}}\r\n`)
+        write(kept)
+        write(')\r\n')
       } else if (header) {
         const end = mail.raw.indexOf('\r\n\r\n')
         const top = mail.raw.subarray(0, end < 0 ? mail.raw.length : end + 4)
-        socket.write(`${head} BODY[HEADER] {${top.length}}\r\n`)
-        socket.write(top)
-        socket.write(')\r\n')
+        write(`${head} BODY[HEADER] {${top.length}}\r\n`)
+        write(top)
+        write(')\r\n')
       } else if (peek) {
         const start = Number(peek[1] ?? 0)
         const body = mail.raw.subarray(start, peek[2] ? start + Number(peek[2]) : undefined)
-        socket.write(`${head} BODY[]<${start}> {${body.length}}\r\n`)
-        socket.write(body)
-        socket.write(')\r\n')
+        write(`${head} BODY[]<${start}> {${body.length}}\r\n`)
+        write(body)
+        write(')\r\n')
       } else {
-        socket.write(`${head})\r\n`)
+        write(`${head})\r\n`)
       }
     })
-    socket.write(`${tag} OK FETCH done\r\n`)
+    write(`${tag} OK FETCH done\r\n`)
   }
 }
 

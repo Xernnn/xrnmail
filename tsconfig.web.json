@@ -16,5 +16,5 @@
     "types": [],
     "paths": { "@renderer/*": ["./src/renderer/src/*"], "@shared/*": ["./src/shared/*"] }
   },
-  "include": ["src/renderer/src/**/*", "src/shared/**/*"]
+  "include": ["src/renderer/src/**/*", "src/renderer/viewer/**/*", "src/shared/**/*"]
 }

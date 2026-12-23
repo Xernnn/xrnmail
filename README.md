@@ -183,9 +183,12 @@ kept on the laptop.
   in pictures, CSS backgrounds and table cells, pictures a rule loads only under the pointer, and
   pictures that wait to be scrolled to. A picture sized to nothing by a style sheet's class still
   gets through, unless it's from a known tracking service, which is never fetched at all.
-- **Attachments:** fetched when you ask, saved or opened. A PDF or a picture (PNG, JPEG, GIF, WebP,
-  BMP) opens in a window of the app's, in Chromium's own PDF viewer, with Save and Open in another
-  app beside it; that window reaches nothing on the network, and Esc closes it. Any other file opens
+- **Attachments:** kept on the laptop with their mail (1 GB at most, the oldest mail's going first), so
+  one opens at once and with no network. One still on its way shows how much of it has come, on its
+  card and on the page it opens on. A PDF, a picture (PNG, JPEG, GIF, WebP, BMP), a Word document
+  (`.docx`), an Excel workbook (`.xlsx`), a table (`.csv`, `.tsv`) or text opens over the mail, with
+  Open in a window, Open in another app and Save on its bar; it reaches nothing on the network, and
+  Esc closes it. PowerPoint and the older `.doc` and `.xls` aren't drawn. Any other file opens
   in the system's app only when its name and its own bytes agree it's a document, picture, sound,
   film or archive, so a program dressed up as `invoice.pdf` is saved, never opened.
   A row in the list shows its thread's files as small cards, unless Appearance says not to.
@@ -637,3 +640,6 @@ with made-up mail, in light and dark, for looking it over.
 The app's typeface is MiSans by Xiaomi, used under the MiSans font licence (free for commercial use
 when the software notes that it uses MiSans). The font files, in `src/renderer/src/fonts/`, are not
 covered by this repository's licence. https://hyperos.mi.com/font/en/
+
+Word documents are drawn by [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache-2.0),
+and Office files unpacked by [JSZip](https://github.com/Stuk/jszip) (MIT).

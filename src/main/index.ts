@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, powerMonitor, protocol, screen, session, shell, WebContentsView, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, nativeTheme, powerMonitor, protocol, screen, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { promises as dns } from 'node:dns'
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -29,7 +29,9 @@ import { Avatars, pictureSize, sniff, webSources, type Picture, type PictureSour
 import { appLinkIn, AppLinks } from './app-links'
 import { allowImages, devServerUrl, handle, handleFrom, lockDownContents, lockDownNetwork } from './guard'
 import { openAttachment, xdgFiletype } from './opening'
-import { LOOK_PARTITION, LOOK_SCHEME, lookToken, lookType, lookUrl, Looks } from './look'
+import { LOOK_SCHEME, lookType, viewerFor } from './look'
+import { addLook, closeLook, closeLookWindows, letLooksGo, lockDownLook, lookedAt, lookInfo, lookIsDark, popLook, saveLook, SAVING, showLook, type LookPage } from './look-window'
+import { KeptFiles } from './kept-files'
 import { genericUserAgent, isSafeExternalUrl, safeFileName } from './safe-url'
 import { attachmentsOf } from './parse'
 import { KeyringSecrets, MemorySecrets, type Secrets } from './secrets'
@@ -206,6 +208,11 @@ function bringForward(shown: BrowserWindow | null): void {
 }
 
 const showWindow = (): void => bringForward(window)
+
+/** How much of a message has come, while a file on it is waited for. */
+const tellFetching = (message: number, got: number, size: number): void => {
+  for (const shown of [window, ...solos.values()]) if (shown && !shown.isDestroyed()) shown.webContents.send('fetching', message, got, size)
+}
 
 /** A file dialog belongs to the window that asked, which is the one in front. */
 const dialogParent = (): BrowserWindow | null => BrowserWindow.getFocusedWindow() ?? window
@@ -400,10 +407,6 @@ function rsvp(value: unknown): Rsvp {
 const openOutside = (name: string, bytes: Buffer): Promise<void> =>
   openAttachment(name, bytes, { folder: openedFolder, filetype: xdgFiletype, openPath: (path) => shell.openPath(path) })
 
-/** The name a save suggests is a stranger's, in Downloads, and GTK's dialog writes over a file of that
- *  name there without asking unless it's told to. */
-const SAVING: ('showOverwriteConfirmation' | 'createDirectory')[] = ['showOverwriteConfirmation', 'createDirectory']
-
 let openedFiles: string | null = null
 /** Where the profile notes the folder, so one a crash left behind is found at the next start. */
 const OPENED_KEY = 'openedFolder'
@@ -519,32 +522,36 @@ function register(service: MailService, avatars: Avatars): void {
   handle('rsvp', (message: unknown, answer: unknown) => service.rsvp(number(message), rsvp(answer)))
   handle('contacts', (query: unknown) => service.contacts(text(query, 200)))
   handle('saveAttachment', async (message: unknown, index: unknown) => {
-    const found = await attachmentFor(service, number(message), number(index))
+    const [id, at] = [number(message), number(index)]
+    // Where to is asked straight away, by the name the list has for it, and the file comes meanwhile.
+    const coming = attachmentFor(service, id, at)
+    coming.catch(() => undefined) // said once a place is picked
+    const name = service.attachmentName(id, at) ?? (await coming).name
     const parent = dialogParent()
-    const options = { defaultPath: join(app.getPath('downloads'), safeFileName(found.name)), properties: SAVING }
+    const options = { defaultPath: join(app.getPath('downloads'), safeFileName(name)), properties: SAVING }
     const choice = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options))
     if (choice.canceled || !choice.filePath) return false
-    writeFileSync(choice.filePath, found.content, { mode: 0o600 })
+    writeFileSync(choice.filePath, (await coming).content, { mode: 0o600 })
     return true
   })
-  // A PDF or a picture is looked at here, in a window of the app's; anything else opens in the app
-  // the system has for it, if it's safe to.
+  // A PDF, a picture or a document is looked at here: the page is given a token for it, and shows it
+  // when it's ready. Anything else opens in the app the system has for it, if it's safe to.
   handle('openAttachment', async (message: unknown, index: unknown) => {
     const found = await attachmentFor(service, number(message), number(index))
     const name = safeFileName(found.name)
     const type = lookType(name, found.content)
-    if (type) return showLook({ name, type, bytes: found.content })
+    const viewer = type ? null : viewerFor(name, found.content)
+    if (type || viewer) return lookInfo(addLook({ name, type: type ?? 'application/octet-stream', viewer, bytes: found.content }))
     await openOutside(name, found.content)
+    return null
   })
-  handle('look', (token: unknown) => {
-    const file = looks.get(text(token, 64))
-    if (!file) throw new Error("That file isn't open any more.")
-    return { name: file.name, type: file.type, size: file.bytes.length }
-  })
+  handle('look', (token: unknown) => lookInfo(text(token, 64)))
+  handleFrom('showLook', (sender: Electron.WebContents, token: unknown) => showLook(sender, text(token, 64)))
+  handle('closeLook', (token: unknown) => closeLook(text(token, 64)))
+  handle('popLook', (token: unknown) => popLook(text(token, 64), lookPage))
   handle('saveLook', (token: unknown) => saveLook(text(token, 64)))
   handle('openLookOutside', async (token: unknown) => {
-    const file = looks.get(text(token, 64))
-    if (!file) throw new Error("That file isn't open any more.")
+    const file = lookedAt(text(token, 64))
     await openOutside(file.name, file.bytes)
   })
   // A message's source is a stranger's bytes: the page gets it as text to show in a <pre>, no more
@@ -778,123 +785,17 @@ function showSolo(solo: Solo): void {
   loadPage(shown, soloQuery(solo))
 }
 
-/** Files being looked at, and their windows, by token. */
-const looks = new Looks()
-const lookWindows = new Map<string, BrowserWindow>()
-/** The bar over the file: its name, Save, and Open in another app. */
-const LOOK_BAR = 52
-
-/** A file being looked at, saved where the person picks. False when they picked nowhere. */
-async function saveLook(token: string): Promise<boolean> {
-  const file = looks.get(token)
-  if (!file) throw new Error("That file isn't open any more.")
-  const parent = lookWindows.get(token) ?? dialogParent()
-  const options = { defaultPath: join(app.getPath('downloads'), safeFileName(file.name)), properties: SAVING }
-  const choice = await (parent && !parent.isDestroyed() ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options))
-  if (choice.canceled || !choice.filePath) return false
-  writeFileSync(choice.filePath, file.bytes, { mode: 0o600 })
-  return true
-}
-
-/** What shows the file may only show it: no window, no page, no link followed, not even in the
- *  system's browser, whatever a PDF asks. Esc and Ctrl+W close it, Ctrl+S saves. */
-function lockDownLook(contents: WebContents): void {
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  contents.on('will-navigate', (event) => event.preventDefault())
-  contents.on('will-frame-navigate', (event) => {
-    if (!looks.mayLoad(event.url) && !event.url.startsWith('about:')) event.preventDefault()
-  })
-  contents.on('will-redirect', (event) => event.preventDefault())
-  contents.on('will-attach-webview', (event) => event.preventDefault())
-}
-
-/** The look windows' session: it answers the files open in them and nothing else. Set up once. */
-let lookSession: Electron.Session | null = null
-function lookSessionReady(): Electron.Session {
-  if (lookSession) return lookSession
-  const ses = session.fromPartition(LOOK_PARTITION)
-  ses.protocol.handle(LOOK_SCHEME, (request) => {
-    const file = looks.get(lookToken(request.url) ?? '')
-    if (!file) return new Response(null, { status: 404 })
-    return new Response(new Uint8Array(file.bytes), { headers: { 'content-type': file.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
-  })
-  // Every request, whatever its scheme: the file and the PDF viewer go, nothing else does.
-  ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !looks.mayLoad(details.url) }))
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  ses.setPermissionCheckHandler(() => false)
-  // The PDF viewer's own download button: saved as the bar's Save does, from the bytes here.
-  ses.on('will-download', (event, item) => {
-    event.preventDefault()
-    const token = lookToken(item.getURL())
-    if (token) void saveLook(token).catch(() => undefined)
-  })
-  lookSession = ses
-  return ses
-}
-
-/** A PDF or a picture in a window of the app's: the bar is the app's own page, the file a view of
- *  its own under it, in the look session, with no bridge, no Node and no network. */
-function showLook(file: { name: string; type: string; bytes: Buffer }): void {
-  const ses = lookSessionReady()
-  const token = looks.add(file)
-  const pdf = file.type === 'application/pdf'
-  const shown = new BrowserWindow({
-    ...(pdf ? SOLO_SIZE.look : { width: 900, height: 720 }),
-    minWidth: 420,
-    minHeight: 320,
-    show: false,
+/** A file moved to a window of its own: the app's page for the bar over it. */
+const lookPage: LookPage = {
+  options: () => ({
+    ...SOLO_SIZE.look,
     autoHideMenuBar: true,
-    title: file.name,
     icon: join(__dirname, '../../resources/icon.png'),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1a1c' : '#ffffff',
     webPreferences: pagePreferences()
-  })
-  lookWindows.set(token, shown)
-  lockDownContents(shown.webContents)
-  const view = new WebContentsView({
-    webPreferences: {
-      session: ses,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      // Chromium's PDF viewer is a plugin with a page of its own; a picture needs neither.
-      plugins: pdf,
-      javascript: pdf,
-      spellcheck: false,
-      webgl: false,
-      navigateOnDragDrop: false,
-      disableDialogs: true
-    }
-  })
-  shown.contentView.addChildView(view)
-  const place = (): void => {
-    const [width = 0, height = 0] = shown.getContentSize()
-    view.setBounds({ x: 0, y: LOOK_BAR, width, height: Math.max(0, height - LOOK_BAR) })
-  }
-  place()
-  shown.on('resize', place)
-  // The file's view has the keys while it has the focus; the bar has its own.
-  const keys = (event: Electron.Event, input: Electron.Input): void => {
-    if (input.type !== 'keyDown') return
-    const key = input.key.toLowerCase()
-    if (key === 'escape' || ((input.control || input.meta) && key === 'w')) {
-      event.preventDefault()
-      shown.close()
-    } else if ((input.control || input.meta) && key === 's') {
-      event.preventDefault()
-      void saveLook(token).catch(() => undefined)
-    }
-  }
-  view.webContents.on('before-input-event', keys)
-  shown.on('ready-to-show', () => shown.show())
-  shown.on('closed', () => {
-    looks.forget(token)
-    lookWindows.delete(token)
-    if (!view.webContents.isDestroyed()) view.webContents.close()
-  })
-  loadPage(shown, soloQuery({ kind: 'look', look: token }))
-  void view.webContents.loadURL(lookUrl(token, file.name)).catch(() => undefined)
+  }),
+  load: (shown, token) => loadPage(shown, soloQuery({ kind: 'look', look: token })),
+  lockDown: lockDownContents
 }
 
 function createWindow(store: Store, hidden: boolean): void {
@@ -942,7 +843,7 @@ function createWindow(store: Store, hidden: boolean): void {
     window = null
     // Without the main window there'd be no way back to the rest, so the others go with it.
     for (const solo of solos.values()) if (!solo.isDestroyed()) solo.close()
-    for (const look of lookWindows.values()) if (!look.isDestroyed()) look.close()
+    closeLookWindows()
   })
   let lastSync = Date.now()
   shown.on('focus', () => {
@@ -965,11 +866,9 @@ app.on('second-instance', (_event, argv, from) => {
 })
 app.on('window-all-closed', () => { if (quitting || !tray) app.quit() })
 // Before the app is ready, as Electron asks: the address a file being looked at is served from.
-protocol.registerSchemesAsPrivileged([{ scheme: LOOK_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
+protocol.registerSchemesAsPrivileged([{ scheme: LOOK_SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }])
 // Whatever the look session shows, the PDF viewer's own pages included, is held to the same walls.
-app.on('web-contents-created', (_event, contents) => {
-  if (contents.session === lookSession) lockDownLook(contents)
-})
+app.on('web-contents-created', (_event, contents) => lockDownLook(contents))
 
 void app.whenReady().then(() => {
   const addresses = test['XRNMAIL_ADDRESSES'] ? testAddresses(test['XRNMAIL_ADDRESSES']) : addressesOf
@@ -1033,6 +932,9 @@ void app.whenReady().then(() => {
     store,
     secrets,
     parse: parser.parse,
+    parseFiles: parser.files,
+    kept: new KeptFiles(join(app.getPath('userData'), 'files')),
+    fetching: tellFetching,
     openSource: (account, login) => new ImapSource(imapConfig(account, login)),
     openWriter: (account, login) => new ImapWriter(imapConfig(account, login)),
     openSender: (account, login) => new SmtpSender(smtpConfig(account, login)),
@@ -1049,6 +951,10 @@ void app.whenReady().then(() => {
     failed: (failure) => syncLog.write(failure)
   })
   mail = service
+  lookIsDark(() => {
+    const { theme } = service.settings()
+    return theme === 'dark' || (theme !== 'light' && nativeTheme.shouldUseDarkColors)
+  })
   presence?.start()
   register(service, avatars)
   Menu.setApplicationMenu(appMenu({ command: tellCommand, sync: () => background(service.syncNow()) }))
@@ -1107,7 +1013,8 @@ void app.whenReady().then(() => {
     inUse?.stop()
     service.stopWatching()
     const giveUp = new Promise((resolve) => setTimeout(resolve, FINISH_WAIT_MS))
-    void Promise.race([service.finishUp().catch(() => undefined), giveUp]).finally(() => {
+    const files = letLooksGo()
+    void Promise.race([service.finishUp().catch(() => undefined), giveUp]).then(() => files).finally(() => {
       finished = true
       app.quit()
     })

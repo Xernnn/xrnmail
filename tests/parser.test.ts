@@ -15,7 +15,7 @@ const RAW = Buffer.from(rawMail({
 /** A thread that answers as the real one does, with what it's told to. */
 const answering = (mail: unknown): Worker => new Worker(
   `const { parentPort } = require('node:worker_threads')
-   parentPort.on('message', (job) => parentPort.postMessage({ id: job.id, mail: ${JSON.stringify(mail)} }))`,
+   parentPort.on('message', (job) => parentPort.postMessage({ id: job.id, answer: ${JSON.stringify(mail)} }))`,
   { eval: true }
 )
 
@@ -66,5 +66,19 @@ describe('reading mail off the main process', () => {
     const mail = await parseMail(RAW)
     expect(mail.warnings).toEqual(['forged'])
     expect(structuredClone(mail)).toEqual(mail)
+  })
+
+  it('reads a message\'s files there too, their bytes as they were, and here when there\'s no thread', async () => {
+    const there = new Parser(() => new Worker(
+      `const { parentPort } = require('node:worker_threads')
+       parentPort.on('message', (job) => parentPort.postMessage({ id: job.id, answer: job.files ? [{ name: 'a.pdf', type: 'application/pdf', content: Buffer.from('%PDF-1.4') }] : null }))`,
+      { eval: true }
+    ))
+    const [file] = await there.files(RAW)
+    expect(Buffer.isBuffer(file?.content)).toBe(true)
+    expect(file?.content.toString()).toBe('%PDF-1.4')
+    await there.close()
+    const here = new Parser(() => { throw new Error('no threads') })
+    expect((await here.files(RAW)).map((f) => [f.name, f.content.length])).toEqual([['plan.pdf', 100]])
   })
 })

@@ -11,8 +11,9 @@ export interface Address {
   address: string
 }
 
-/** A file being looked at in a window of the app's. */
+/** A file being looked at in the app. */
 export interface LookInfo {
+  token: string
   name: string
   type: string
   size: number
@@ -698,11 +699,22 @@ export interface MailApi {
   rsvp(message: number, answer: Rsvp): Promise<{ id: number; when: number }>
   contacts(text: string): Promise<Address[]>
   saveAttachment(message: number, index: number): Promise<boolean>
-  /** A PDF or a picture opens in a window of the app's; anything else in the app the system has for
-   *  it, if it's safe to. */
-  openAttachment(message: number, index: number): Promise<void>
-  /** The file a look window shows, by its token. */
+  /** A PDF, a picture, a Word document, a spreadsheet or plain text comes back as something to look
+   *  at here, by a token; anything else opens in the app the system has for it, if it's safe to, and
+   *  null comes back. */
+  openAttachment(message: number, index: number): Promise<LookInfo | null>
+  /** How much of a message being fetched for its files has come. */
+  onFetching(listener: (message: number, got: number, size: number) => void): () => void
+  /** A file being looked at, by its token. */
   look(token: string): Promise<LookInfo>
+  /** Draws it over this window, under the bar. It resolves once it can be seen. */
+  showLook(token: string): Promise<void>
+  /** Takes it away again. Asked for one that has moved to a window of its own, it stays there. */
+  closeLook(token: string): Promise<void>
+  /** Moves it to a window of its own. */
+  popLook(token: string): Promise<void>
+  /** It was closed from the keyboard, with the file itself holding the focus. */
+  onLookClosed(listener: (token: string) => void): () => void
   /** The file a look window shows, saved where the person picks. False when they picked nowhere. */
   saveLook(token: string): Promise<boolean>
   /** The same file in the app the system has for it, if it's safe to. */

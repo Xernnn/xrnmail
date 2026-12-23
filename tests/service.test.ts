@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { existsSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DraftFiles } from '@main/draft-files'
+import { fileKey, KeptFiles } from '@main/kept-files'
 import { MemorySecrets } from '@main/secrets'
 import { SmtpSender } from '@main/sender'
 import { parseUnsubscribe } from '@main/parse'
 import { cleanBatch, describeFailure, MailService, SEND_FAILED, UNDO_MS, WATCH_SETTLE_MS, type ServiceDeps } from '@main/service'
 import { allInboxesUnread, DRAFT_CHANGED, type Draft } from '@shared/types'
 import { ImapSource, ImapWatcher, type ImapTimeouts } from '@main/source'
-import { Store } from '@main/store'
+import { Store, type MailWithFiles } from '@main/store'
 import { ImapWriter } from '@main/writer'
 import { gmailThreadUrl, isSafeExternalUrl, isSafeHubUrl } from '@main/safe-url'
 import { FakeGmail, rawMail } from './fake-gmail'
@@ -1496,6 +1497,102 @@ describe('attachments', () => {
     const asked = gmail.commands.filter((c) => /BODY\.PEEK\[\]/i.test(c))
     expect(asked.length).toBeGreaterThan(0)
     for (const command of asked) expect(command).toMatch(/BODY\.PEEK\[\]<0\.\d+>/i) // only ever a part, never all of it
+  })
+})
+
+// Each open and each save signed in to the server and fetched the whole message again.
+describe('attachments kept on the laptop', () => {
+  let kept: KeptFiles
+  const wholes = (): number => gmail.commands.filter((c) => /BODY\.PEEK\[\]/i.test(c)).length
+  const scan = (letter: string): { name: string; type: string; body: string } => ({ name: `${letter}.pdf`, type: 'application/pdf', body: letter.repeat(2.5 * 1024 * 1024) })
+  const idOf = (subject: string): number => {
+    const { account, thread } = ref(subject)
+    return store.thread(account, thread, clock)[0]?.id ?? 0
+  }
+
+  beforeEach(async () => {
+    kept = new KeptFiles(join(folder, 'files'))
+    service = make({ kept })
+    await signedIn()
+  })
+
+  it('are here from the moment their mail is: opened, saved and forwarded with no server', async () => {
+    gmail.add(rawMail({ subject: 'Plan', attachments: [{ name: 'a.txt', type: 'text/plain', body: 'one' }, { name: 'b.txt', type: 'text/plain', body: 'two' }] }), { arrived: past(2) })
+    await service.syncAll()
+    const id = idOf('Plan')
+    const before = gmail.commands.length
+    expect((await service.attachment(id, 1)).content.toString()).toBe('two')
+    expect((await service.startDraft({ kind: 'forward', message: id })).files.map((f) => f.name)).toEqual(['a.txt', 'b.txt'])
+    expect(gmail.commands.slice(before)).toEqual([])
+  })
+
+  it('too big to keep as it arrived, come in after the pass, ready before they\'re asked for', async () => {
+    gmail.add(rawMail({ subject: 'Scans', attachments: [scan('a'), scan('b')] }), { arrived: past(2) })
+    await service.syncAll()
+    const id = idOf('Scans')
+    await eventually(() => expect(store.message(id, clock)?.attachments).toHaveLength(2))
+    await eventually(() => expect(kept.has(fileKey(store.fileMail(id) as MailWithFiles))).toBe(true))
+    const before = wholes()
+    expect((await service.attachment(id, 1)).content.length).toBe(2.5 * 1024 * 1024)
+    expect(wholes()).toBe(before)
+  })
+
+  it('asked for while they\'re coming, are waited for and not fetched twice, saying how far along they are', async () => {
+    const told: [number, number, number][] = []
+    service = make({ kept, fetching: (message, got, size) => void told.push([message, got, size]) })
+    gmail.add(rawMail({ subject: 'Scans', attachments: [scan('a'), scan('b')] }), { arrived: past(2) })
+    // Nothing brings them in by itself here: only what's asked for is counted.
+    vi.spyOn(kept, 'fits').mockReturnValue(false)
+    await service.syncAll()
+    const id = idOf('Scans')
+    gmail.options.trickle = { bytes: 400_000, ms: 30 }
+    const before = wholes()
+    const [one, two] = await Promise.all([service.attachment(id, 0), service.attachment(id, 1)])
+    expect([one.name, two.name]).toEqual(['a.pdf', 'b.pdf'])
+    expect(wholes()).toBe(before + 1)
+    const shares = told.map(([message, got, size]) => {
+      expect(message).toBe(id)
+      return got / size
+    })
+    expect(shares.length).toBeGreaterThan(2)
+    expect(shares).toEqual([...shares].sort((x, y) => x - y))
+    expect(shares.at(-1)).toBeLessThanOrEqual(1)
+    expect(shares.some((share) => share > 0.1 && share < 0.9)).toBe(true)
+  })
+
+  it('pressed while they\'re being brought in after a pass, are waited for there', async () => {
+    gmail.add(rawMail({ subject: 'Scans', attachments: [scan('a'), scan('b')] }), { arrived: past(2) })
+    await service.syncAll()
+    const id = idOf('Scans')
+    await eventually(() => expect(kept.has(fileKey(store.fileMail(id) as MailWithFiles))).toBe(true))
+    kept.sweep([]) // as in a profile from before files were kept
+    clock += 11 * 60_000
+    gmail.options.trickle = { bytes: 400_000, ms: 30 }
+    const before = wholes()
+    await service.syncAll()
+    await eventually(() => expect(wholes()).toBe(before + 1))
+    expect((await service.attachment(id, 1)).name).toBe('b.pdf')
+    expect(wholes()).toBe(before + 1)
+  })
+
+  it('go with their mail, and with their account', async () => {
+    gmail.add(rawMail({ subject: 'Old', attachment: { name: 'a.txt', type: 'text/plain', body: 'one' } }), { arrived: past(3) })
+    gmail.add(rawMail({ subject: 'New', attachment: { name: 'b.txt', type: 'text/plain', body: 'two' } }), { arrived: past(2) })
+    await service.syncAll()
+    expect(readdirSync(join(folder, 'files'))).toHaveLength(2)
+    gmail.mails = gmail.mails.filter((mail) => !mail.raw.includes('Subject: Old'))
+    await service.syncAll()
+    await eventually(() => expect(readdirSync(join(folder, 'files'))).toHaveLength(1))
+    service.removeAccount(ME)
+    await eventually(() => expect(readdirSync(join(folder, 'files'))).toEqual([]))
+  })
+
+  it('of mail still waiting for its delivery can\'t be opened before it lands', async () => {
+    service.saveBatch(cleanBatch({ ...service.settings().batch, live: false, times: ['18:00'], vip: [] }))
+    gmail.add(rawMail({ subject: 'Held', attachment: { name: 'a.txt', type: 'text/plain', body: 'one' } }), { arrived: new Date(clock + 1000) })
+    await service.syncAll()
+    const id = Number(store['one']('SELECT id FROM messages WHERE subject = ?', 'Held')?.['id'])
+    await expect(service.attachment(id, 0)).rejects.toThrow("That message isn't here any more.")
   })
 })
 

@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { familyOfName } from '@shared/openable'
+import { viewerOfName, type Viewer } from '@shared/viewers'
+import { mayOpen, zipEntries } from './opening'
 
 /**
  * Looking at an attachment inside the app, as Apple Mail's Quick Look does: a PDF in Chromium's own
- * viewer, a picture as Chromium draws one, in a window of the app's. The file is a stranger's, so it
+ * viewer, a picture as Chromium draws one, and a Word document, a spreadsheet or plain text in a
+ * small viewer of the app's (renderer/viewer). The file is a stranger's, so it
  * isn't the app's page that shows it but a view of its own beside the bar: in a session of its own,
  * kept in memory, which answers nothing but the file itself and Chromium's PDF viewer. Nothing it
  * asks for reaches the network, nothing in it reaches the bridge, and nothing in it opens a link.
@@ -40,17 +43,49 @@ export function lookType(name: string, bytes: Buffer): string | null {
   return family === 'image' ? pictureType(bytes) : null
 }
 
+/** The viewer a document is drawn by here, when its name and its own bytes agree on what it is.
+ *  Anything that could run was refused by `mayOpen` already, files with macros among them. */
+export function viewerFor(name: string, bytes: Buffer): Viewer | null {
+  const viewer = viewerOfName(name)
+  if (!viewer || !mayOpen(name, bytes)) return null
+  if (viewer !== 'document' && viewer !== 'workbook') return viewer
+  const part = viewer === 'document' ? 'word/document.xml' : 'xl/workbook.xml'
+  return zipEntries(bytes)?.some((entry) => entry.name === part) ? viewer : null
+}
+
 /** A file being looked at. */
 export interface LookFile {
   name: string
   type: string
+  /** Drawn by the app's viewer, and which part of it; null for what Chromium draws itself. */
+  viewer: Viewer | null
   bytes: Buffer
 }
 
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-/** Where a file is served: its token, then its name, which the PDF viewer shows. */
-export const lookUrl = (token: string, name: string): string => `${LOOK_SCHEME}://${token}/${encodeURIComponent(name)}`
+/** What a view is sent to: the file itself, by its token and then its name, which the PDF viewer
+ *  shows; or the viewer's page, told what it's to draw. */
+export function lookUrl(token: string, file: Pick<LookFile, 'name' | 'viewer'>, dark = false): string {
+  if (!file.viewer) return `${LOOK_SCHEME}://${token}/${encodeURIComponent(file.name)}`
+  return `${LOOK_SCHEME}://${token}/${VIEWER}?as=${file.viewer}${dark ? '&dark' : ''}`
+}
+
+/** The viewer's page, and the folder the build puts its scripts, styles and fonts in. */
+const VIEWER = 'viewer.html'
+const ASSET = /^\/assets\/([\w-]+(?:\.[\w-]+)*\.(js|css|woff2|ttf))$/
+const ASSET_TYPES: Record<string, string> = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', ttf: 'font/ttf' }
+
+/** The app's own file a viewer's request names, or null: for the document it's drawing. */
+export function viewerAsset(pathname: string): { path: string; type: string } | null {
+  if (pathname === `/${VIEWER}`) return { path: VIEWER, type: 'text/html; charset=utf-8' }
+  const [, name = '', kind = ''] = ASSET.exec(pathname) ?? []
+  return name ? { path: `assets/${name}`, type: ASSET_TYPES[kind] ?? 'application/octet-stream' } : null
+}
+
+/** What the viewer's page may do: run the app's own script, and draw. Whatever a document manages to
+ *  put into the page, no script of its runs and nothing it names is fetched. */
+export const VIEWER_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
 
 /** The token a look address names, or null when it isn't one. */
 export function lookToken(url: string): string | null {

@@ -1094,6 +1094,7 @@ export function App(): ReactNode {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (document.querySelector('.look-over')) return // a file is over the page, with keys of its own
       const element = event.target as HTMLElement
       // A ticked checkbox keeps the focus, and that shouldn't cost the keyboard. Keys forwarded from
       // a message's frame have the window as their target, which isn't an element at all.

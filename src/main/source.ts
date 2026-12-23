@@ -108,8 +108,8 @@ export interface MailSource {
   /** Flags as they are now, for servers that can't say what changed. */
   flagsOf(uids: number[]): AsyncIterable<RemoteHeader>
   /** One message with nothing cut, for its attachments: [TooBig] past [maxBytes], of which no more
-   *  is read. */
-  whole(uid: number, maxBytes: number): Promise<Buffer | null>
+   *  is read. [heard] is told, a few times a second, how many bytes of it have come. */
+  whole(uid: number, maxBytes: number, heard?: (bytes: number) => void): Promise<Buffer | null>
   /** One message's header alone, for its details. */
   header(uid: number): Promise<Buffer | null>
   /** The UIDs a search finds in the folder open now. Throws if the server won't say. */
@@ -264,6 +264,9 @@ class SearchRefused extends Error {
   readonly responseStatus = 'NO'
 }
 
+/** How often a message being fetched says how much of it has come. */
+const HEARD_MS = 100
+
 /** A message bigger than a mail service takes, which isn't fetched whole. */
 export class TooBig extends Error {
   constructor() {
@@ -375,8 +378,17 @@ export class ImapSource implements MailSource {
     }
   }
 
-  async whole(uid: number, maxBytes: number): Promise<Buffer | null> {
-    const found = await this.client.fetchOne(String(uid), { uid: true, size: true, source: { maxLength: maxBytes } }, { uid: true })
+  async whole(uid: number, maxBytes: number, heard?: (bytes: number) => void): Promise<Buffer | null> {
+    // Asked for in one go and counted as it comes in: asking piece by piece, to know how far along
+    // it is, would wait out a round trip to the server for every piece.
+    const before = this.client.stats().received
+    const timer = heard && setInterval(() => heard(this.client.stats().received - before), HEARD_MS)
+    let found: Awaited<ReturnType<ImapFlow['fetchOne']>>
+    try {
+      found = await this.client.fetchOne(String(uid), { uid: true, size: true, source: { maxLength: maxBytes } }, { uid: true })
+    } finally {
+      clearInterval(timer)
+    }
     if (!found) return null
     if ((found.size ?? 0) > maxBytes || (found.source?.length ?? 0) > maxBytes) throw new TooBig()
     return found.source ?? null
