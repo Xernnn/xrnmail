@@ -33,6 +33,7 @@ import { LOOK_SCHEME, lookType, viewerFor } from './look'
 import { addLook, closeLook, closeLookWindows, letLooksGo, lockDownLook, lookedAt, lookInfo, lookIsDark, popLook, saveLook, SAVING, showLook, type LookPage } from './look-window'
 import { KeptFiles } from './kept-files'
 import { genericUserAgent, isSafeExternalUrl, safeFileName } from './safe-url'
+import { saveFiles } from './save-files'
 import { attachmentsOf } from './parse'
 import { KeyringSecrets, MemorySecrets, type Secrets } from './secrets'
 import { SmtpSender } from './sender'
@@ -262,6 +263,12 @@ async function attachmentFor(service: MailService, id: number, index: number): P
   const found = (await attachmentsOf(letter.source))[index]
   if (!found) throw new Error("That attachment isn't in the message.")
   return found
+}
+
+/** Every one of them, from the same places. */
+async function attachmentsFor(service: MailService, id: number): Promise<{ name: string; content: Buffer }[]> {
+  const letter = letters?.byId(id)
+  return letter ? attachmentsOf(letter.source) : service.attachments(id)
 }
 
 /** A message as it came, every byte: a file opened here is its own. */
@@ -532,6 +539,18 @@ function register(service: MailService, avatars: Avatars): void {
     const choice = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options))
     if (choice.canceled || !choice.filePath) return false
     writeFileSync(choice.filePath, (await coming).content, { mode: 0o600 })
+    return true
+  })
+  // One folder for all of a message's files, picked while they come.
+  handle('saveAttachments', async (message: unknown) => {
+    const coming = attachmentsFor(service, number(message))
+    coming.catch(() => undefined) // said once a folder is picked
+    const parent = dialogParent()
+    const options: Electron.OpenDialogOptions = { defaultPath: app.getPath('downloads'), buttonLabel: 'Save', properties: ['openDirectory', 'createDirectory'] }
+    const choice = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options))
+    const folder = choice.filePaths[0]
+    if (choice.canceled || !folder) return false
+    saveFiles(folder, await coming)
     return true
   })
   // A PDF, a picture or a document is looked at here: the page is given a token for it, and shows it

@@ -1988,6 +1988,11 @@ export class MailService {
     return found
   }
 
+  /** All of a message's files, in the order it lists them. */
+  attachments(id: number): Promise<WholeAttachment[]> {
+    return this.wholeAttachments(id)
+  }
+
   /** What a file is called, as far as is known before it's here. */
   attachmentName(id: number, index: number): string | null {
     return this.store.message(id, this.deps.now())?.attachments[index]?.name ?? null

@@ -702,6 +702,8 @@ export interface MailApi {
   rsvp(message: number, answer: Rsvp): Promise<{ id: number; when: number }>
   contacts(text: string): Promise<Address[]>
   saveAttachment(message: number, index: number): Promise<boolean>
+  /** All of a message's files into one folder, picked here. False when none was. */
+  saveAttachments(message: number): Promise<boolean>
   /** A PDF, a picture, a Word document, a spreadsheet or plain text comes back as something to look
    *  at here, by a token; anything else opens in the app the system has for it, if it's safe to, and
    *  null comes back. */

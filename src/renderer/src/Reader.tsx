@@ -15,7 +15,7 @@ import { Details, type AddressActions } from './Details'
 import { FindBar } from './Find'
 import { percent, useFetching, useFile } from './files'
 import { FileLook } from './Look'
-import { comesBack, factLine, fileKind, fileSize, longTime, shortTime, straightThrough, userLabels } from './format'
+import { comesBack, factLine, fileKind, fileSize, longTime, problem, shortTime, straightThrough, userLabels } from './format'
 import { MailBody } from './MailBody'
 import { Original } from './Original'
 import { FolderMenu, IconButton, LabelMenu, Popover, TimeMenu } from './Menus'
@@ -121,11 +121,21 @@ function Attachment(props: { message: number; index: number; file: AttachmentInf
 function Attachments(props: { message: MessageView; say(text: string): void }): ReactNode {
   const { message: m, say } = props
   const [looking, setLooking] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
   const file = looking === null ? undefined : m.attachments[looking]
+  const saveAll = (): void => {
+    setSaving(true)
+    window.mail.saveAttachments(m.id).then((done) => { if (done) say('Saved') }, (e: unknown) => say(problem(e))).finally(() => setSaving(false))
+  }
   return (
     <>
       <ul className="attachments" aria-label="Attachments">
         {m.attachments.map((each, i) => <Attachment key={i} message={m.id} index={i} file={each} look={() => setLooking(i)} say={say} />)}
+        {m.attachments.length > 1 && (
+          <li className="save-all">
+            <button type="button" className="quiet" disabled={saving} onClick={saveAll}><Download size={15} aria-hidden="true" /> Save all</button>
+          </li>
+        )}
       </ul>
       {looking !== null && file && (
         <FileLook key={looking} message={m.id} index={looking} name={plainName(file.name)} size={file.size} close={(said) => {

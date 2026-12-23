@@ -678,6 +678,10 @@ Writing and acting on mail gave strangers new things to aim at, so:
 - **Files enter a draft only through the system's picker, or as bytes that were dropped or pasted.** The
   page never names a path, so a compromised page can't attach `~/.ssh/id_ed25519` and send it. Being able
   to send mail is the new thing a compromised page could do, which is why this line is held so firmly.
+- **Save all writes only inside the folder picked.** The names are a stranger's, so each loses its
+  folders and what a file system won't take (`safeFileName`), and is made as a new file (`O_EXCL`),
+  which neither writes over one that's there nor goes through a link; a second one of a name gets a
+  number (`save-files.ts`).
 - **Attachments are saved, or opened only if they can't run.** Linux picks the program for a file by
   its bytes, not its name: xdg-open asks `xdg-mime query filetype`, which looks inside, so a Java
   archive called `invoice.pdf` is typed as a Java archive and handed to `java -jar`. So a name is

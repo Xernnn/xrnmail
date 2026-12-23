@@ -190,7 +190,8 @@ kept on the laptop.
   card and on the page it opens on. A PDF, a picture (PNG, JPEG, GIF, WebP, BMP), a Word document
   (`.docx`), an Excel workbook (`.xlsx`), a table (`.csv`, `.tsv`) or text opens over the mail, with
   Open in a window, Open in another app and Save on its bar; it reaches nothing on the network, and
-  Esc closes it. PowerPoint and the older `.doc` and `.xls` aren't drawn. Any other file opens
+  Esc closes it. Save all, where a message has several, puts them in one folder, writing over nothing
+  that's there. PowerPoint and the older `.doc` and `.xls` aren't drawn. Any other file opens
   in the system's app only when its name and its own bytes agree it's a document, picture, sound,
   film or archive, so a program dressed up as `invoice.pdf` is saved, never opened.
   A row in the list shows its thread's files as small cards, unless Appearance says not to, and one

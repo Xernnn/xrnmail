@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -149,6 +149,30 @@ test('words that say a file is attached, with none there, are asked about once',
     if (!withFile) await question.getByRole('button', { name: 'Send', exact: true }).click()
     await expect.poll(() => smtp.sent.length, LONG).toBe(withFile ? 3 : 2)
   }
+})
+
+test('all of a message\'s files are saved into one folder', async () => {
+  run = await launch()
+  const { page, gmail, data } = run
+  const part = (name: string, words: string): string => `--b\r\nContent-Type: text/plain; name="${name}"\r\nContent-Disposition: attachment; filename="${name}"\r\n\r\n${words}\r\n`
+  gmail.add([
+    'From: Mai Tran <mai@example.com>', 'To: me@example.com', 'Subject: Papers', 'Message-ID: <papers@example.com>', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=b', '',
+    `--b\r\nContent-Type: text/plain\r\n\r\nTwo for you.\r\n${part('list.txt', 'one')}${part('../list.txt', 'two')}--b--\r\n`
+  ].join('\r\n'), { arrived: earlier(1) })
+  await signIn(run)
+  await page.locator('.threads').getByText('Papers').click()
+  const folder = join(data, 'papers')
+  mkdirSync(folder)
+  await run.app.evaluate(({ dialog }, chosen) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog
+  }, folder)
+  const all = page.getByRole('button', { name: 'Save all' })
+  await expect(all).toBeVisible()
+  if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/save-all.png` })
+  await all.click()
+  await expect(page.getByRole('status')).toHaveText('Saved')
+  expect(readdirSync(folder).sort()).toEqual(['list (2).txt', 'list.txt'])
+  expect(['list.txt', 'list (2).txt'].map((name) => readFileSync(join(folder, name), 'utf8').trim())).toEqual(['one', 'two'])
 })
 
 test('a template brings its words, and its subject to a message that has none yet', async () => {
