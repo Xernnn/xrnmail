@@ -1,0 +1,317 @@
+[
+  {
+    "subject": "Budget",
+    "text": "Hi Mai,\n\nThe budget is attached.\n\nAlex",
+    "attached": true
+  },
+  {
+    "subject": "Budget",
+    "text": "Please find attached the budget for May.",
+    "attached": true
+  },
+  {
+    "subject": "Budget",
+    "text": "Please find your invoice attached.",
+    "attached": true
+  },
+  {
+    "subject": "Budget",
+    "text": "The form you wanted is attached",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "They are attached.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "ATTACHED: the list",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "See the attachment for the times.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "See attachments.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "I'll attach the plan.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "I’m attaching the plan.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Sorry, I forgot to attach the file.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "I attached it to this email.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "It is attached to this email.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "I can't come on Friday, but the slides are attached.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "I can't come so I attached the slides.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Could you check the attached list?",
+    "attached": true
+  },
+  {
+    "subject": "Slides attached",
+    "text": "Here you go.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Thanks for waiting, attached is the list.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Mình gửi file đính kèm nhé.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Em gửi anh báo cáo đính kèm.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Gui ban file dinh kem",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Vui lòng xem tệp đính kèm.",
+    "attached": true
+  },
+  {
+    "subject": "Đính kèm hóa đơn",
+    "text": "Chào anh,",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "ĐÍNH KÈM: danh sách lớp",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Bạn xem bản đính kèm có đúng không?",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Bản thảo dính kèm.",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "Đính kèm bản thảo, không biết đã đủ chưa.",
+    "attached": true
+  },
+  {
+    "subject": "Re: Budget",
+    "text": "Attached.\n\nOn Tue, 6 May 2025, Mai Tran wrote:\n> Where is it?",
+    "attached": true
+  },
+  {
+    "subject": "",
+    "text": "",
+    "attached": false
+  },
+  {
+    "subject": "Lunch",
+    "text": "Shall we eat at noon?",
+    "attached": false
+  },
+  {
+    "subject": "Re: Slides attached",
+    "text": "Lovely, thanks!",
+    "attached": false
+  },
+  {
+    "subject": "Fwd: Slides attached",
+    "text": "For you.",
+    "attached": false
+  },
+  {
+    "subject": "Trả lời: Đính kèm hóa đơn",
+    "text": "Đã rõ.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Sounds good.\n\n> The budget is attached.\n> See the attachment.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Sounds good.\n\nOn Tue, 6 May 2025 at 10:00, Mai Tran <mai@example.com> wrote:\nThe budget is attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Sounds good.\n\nOn Tue, 6 May 2025 at 10:00, Mai Tran\n<mai@example.com> wrote:\nThe budget is attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Được nhé.\n\nVào Th 3, 6 thg 5, 2025 lúc 10:00 Mai Tran <mai@example.com> đã viết:\nMình gửi file đính kèm.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "FYI\n\n---------- Forwarded message ----------\nFrom: Mai Tran\n\nThe budget is attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "FYI\n\n-----Original Message-----\nThe budget is attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "See you then.\n\n-- \nAlex\nAny attachment is confidential.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "There was no file attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "You didn't attach the file.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "The list hasn’t been attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "I could not open the attachment.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Can you send it without an attachment?",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "I looked at the file you attached.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "The list you have attached is an old one.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Your attachment came through.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Thanks for the attached list.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "I got your message and the attachment you sent.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Please send it as an attachment.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Could you attach the list?",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Please attach your receipt.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "The label attached to the box is torn.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "The dog is very attached to her.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "She detached the trailer.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Không có file đính kèm.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Mình không thấy tệp đính kèm.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Không cần đính kèm đâu.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Đính kèm giúp mình nhé.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Vui lòng đính kèm hóa đơn.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Mình đã xem file đính kèm bạn gửi.",
+    "attached": false
+  },
+  {
+    "subject": "",
+    "text": "Cảm ơn bạn về file đính kèm.",
+    "attached": false
+  }
+]

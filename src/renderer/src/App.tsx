@@ -1339,7 +1339,7 @@ export function App(): ReactNode {
   const over = (
     <>
       {composing && (
-        <Composer key={composing.id} draft={composing} accounts={accounts} settings={profile} sent={sent} starting={starting.current}
+        <Composer key={composing.id} draft={composing} accounts={accounts} settings={profile} ask={ask} sent={sent} starting={starting.current}
           solo={SOLO?.kind === 'draft'} leaving={leaving} closing={closing} fresh={composing === started}
           discarded={(id) => discarded(id, true)}
           moveOut={(id) => {

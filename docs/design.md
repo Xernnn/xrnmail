@@ -164,6 +164,12 @@ is all Undo and "send later" are. `tick()` sends what's due.
 Attachments are copied into the profile when chosen, so a message scheduled for later doesn't depend
 on where the file was.
 
+A message whose words say a file is attached, with none there, is asked about once before it goes
+(`src/shared/attached.ts`). Only what was typed counts: what's quoted, forwarded or below a signature
+doesn't, nor does the subject of an answer, nor words about somebody else's file ("the file you
+attached") or about none ("not attached"). The phone has the same rules, held to the same samples
+(`tests/missing-file-cases.json`): change both together.
+
 ## Drafts on the server
 
 A draft is kept here first, as before: the composer saves it within a second of typing, offline or

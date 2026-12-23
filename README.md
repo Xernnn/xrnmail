@@ -48,7 +48,8 @@ kept on the laptop.
   there picks another or none. Cc Bcc shows a Reply-To field with them, for where replies are to go. A
   template can have a subject, which it gives a message that has none yet. A picture (PNG, JPEG, GIF or
   WebP) pasted or dropped goes into the words where the caret is, and is sent as a part of the message
-  the words name, as mail apps send them; any other file is attached. A forward or a reply keeps the
+  the words name, as mail apps send them; any other file is attached. Words that say a file is
+  attached ("attached", "đính kèm") with none there are asked about once before they go. A forward or a reply keeps the
   pictures of what it quotes in its words the same way. Replying starts from the buttons at the foot of
   a thread, in the composer, or the one beside each message, which replies to everyone on it if
   Settings, General say so. A reply quotes the message it answers, unless Settings, General say not to;

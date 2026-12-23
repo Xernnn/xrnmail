@@ -108,6 +108,49 @@ test('the composer: From under the recipients, formatting in a bar of its own, a
   expect(smtp.sent[0]?.raw).toContain('Reply-To: team@example.org')
 })
 
+test('words that say a file is attached, with none there, are asked about once', async () => {
+  run = await launch()
+  const { page, smtp } = run
+  await signIn(run)
+  await undoOff(page)
+  await page.keyboard.press('c')
+  const box = composer(page)
+  await box.getByLabel('To', { exact: true }).fill('ada@example.com')
+  await box.getByLabel('Subject').fill('Budget')
+  await box.getByLabel('Message').fill('The budget is attached.')
+  await page.keyboard.press('Control+Enter')
+  const question = page.getByRole('dialog')
+  await expect(question.getByRole('heading', { name: 'No file attached' })).toBeVisible()
+  if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/no-file.png` })
+  await page.keyboard.press('Escape')
+  await expect(question).toHaveCount(0)
+  await expect(box.getByLabel('Message')).toBeFocused() // back to the words, with the composer still open
+  expect(await page.evaluate(() => window.mail.drafts().then((all) => all.map((d) => d.state)))).toEqual(['draft'])
+  await box.getByRole('button', { name: 'Send', exact: true }).click() // asked already, so it goes
+  await expect.poll(() => smtp.sent.length, LONG).toBe(1)
+
+  // Send in the question sends it, and with a file there's no question.
+  for (const withFile of [false, true]) {
+    await expect(box).toHaveCount(0)
+    await page.keyboard.press('c')
+    await box.getByLabel('To', { exact: true }).fill('ada@example.com')
+    await box.getByLabel('Subject').fill(withFile ? 'With it' : 'Without it')
+    await box.getByLabel('Message').fill('Mình gửi file đính kèm.')
+    if (withFile) {
+      const path = join(run.data, 'budget.csv')
+      writeFileSync(path, 'a,b')
+      await run.app.evaluate(({ dialog }, chosen) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [chosen] })) as typeof dialog.showOpenDialog
+      }, path)
+      await box.getByRole('button', { name: 'Attach files' }).click()
+      await expect(box.getByText('budget.csv')).toBeVisible()
+    }
+    await box.getByRole('button', { name: 'Send', exact: true }).click()
+    if (!withFile) await question.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => smtp.sent.length, LONG).toBe(withFile ? 3 : 2)
+  }
+})
+
 test('a template brings its words, and its subject to a message that has none yet', async () => {
   run = await launch()
   const { page } = run

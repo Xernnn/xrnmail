@@ -3,12 +3,13 @@ import {
   Archive, BellRing, Bold, Check, Clock, Italic, Link, List, ListOrdered, Paperclip, Quote as QuoteIcon, RemoveFormatting, SendHorizontal, Signature, Strikethrough, Trash2,
   SquareArrowOutUpRight, Underline, Upload, X
 } from 'lucide-react'
+import { saysAttached } from '@shared/attached'
 import { plainName } from '@shared/names'
 import { hintFor, keyName, keysFor } from '@shared/keys'
 import { PICTURE_SIZES, sizeOf, styleFor, type PictureSize } from '@shared/picture-size'
 import { chipLabel, readRecipient, splitRecipients } from '@shared/recipients'
 import { DRAFT_CHANGED, INLINE_PICTURES, signatureFor, type AccountView, type Address, type Draft, type DraftEdit, type DraftFile, type Quote, type Settings, type Template, type ThreadRef } from '@shared/types'
-import { Avatar } from './Common'
+import { Avatar, type Question } from './Common'
 import { fileSize, longTime, problem } from './format'
 import { MailBody, sanitize } from './MailBody'
 import { IconButton, Popover, TimeMenu } from './Menus'
@@ -233,6 +234,8 @@ export function Composer(props: {
   draft: Draft
   accounts: AccountView[]
   settings: Settings | null
+  /** "Are you sure", in the app's own dialog, which holds the app's keys while it's open. */
+  ask(asking: Omit<Question, 'answer'>): Promise<boolean>
   close(saved: boolean): void
   /** [archived] is the thread Send & Archive archived, and what undoes that. */
   sent(id: number, when: number, scheduled: boolean, archived?: { about: ThreadRef; undo: number }): void
@@ -455,11 +458,23 @@ export function Composer(props: {
     if (worth) props.discarded?.(draft.id)
   }
 
-  /** With [archive], it's Send & Archive: the thread it answers is archived as it goes. */
+  /** Asked once while it's open: whoever pressed Cancel and then Send has read the question. */
+  const askedForFile = useRef(false)
+
+  /** Every Send comes through here: words that say a file is attached, with none there, ask first. */
   const send = async (at?: number, archive = false): Promise<void> => {
+    setLater(false)
+    if (!askedForFile.current && files.length === 0 && saysAttached(subject, textOf(editor.current))) {
+      askedForFile.current = true
+      if (!await props.ask({ title: 'No file attached', action: 'Send' })) return editor.current?.focus()
+    }
+    await go(at, archive)
+  }
+
+  /** With [archive], it's Send & Archive: the thread it answers is archived as it goes. */
+  const go = async (at: number | undefined, archive: boolean): Promise<void> => {
     setBusy(true)
     setError('')
-    setLater(false)
     try {
       await save()
       if (archive && draft.about) {

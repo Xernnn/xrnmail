@@ -129,7 +129,9 @@ export function Confirm({ question }: { question: Question }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => dialog.current?.showModal(), [])
   return (
-    <dialog ref={dialog} className="confirm" onCancel={() => question.answer(false)}>
+    <dialog ref={dialog} className="confirm" onCancel={() => question.answer(false)}
+      // A key still held from what asked the question doesn't answer it.
+      onKeyDown={(e) => { if (e.repeat && e.key === 'Enter') e.preventDefault() }}>
       <h2>{question.title}</h2>
       {question.note && <p className="muted">{question.note}</p>}
       <div className="confirm-end">
