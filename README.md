@@ -21,7 +21,7 @@ adds to it or leaves out, is under [Where it differs](#where-it-differs-from-edi
 *In batches: the next delivery and what's waiting sit over the list, and Deliver now lets it in early.
 More pictures are under [Pictures](#pictures).*
 
-Version 1.7.1, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
+Version 1.11.0, for Linux (an AppImage). Electron 44, React 19 and TypeScript, with
 [imapflow](https://imapflow.com) for IMAP, nodemailer for SMTP and SQLite (`node:sqlite`) for the mail
 kept on the laptop.
 
@@ -459,7 +459,7 @@ Not here, though Edison has them:
 - From General: which of Cc and Bcc a new message shows; replies opening in a window of their own;
   and a count beside Unread, which here is the inbox's unread and would only
   repeat the inbox's count. Today has its count, of what came today and is unread.
-- A message's own ⋮ has Reply all, Forward, View original and Rule from this… here. Edison's also has Pin Thread, Trash, Mark as
+- A message's own ⋮ has Reply all, Forward, View original and Rule from this… here (and Send again on a message you sent). Edison's also has Pin Thread, Trash, Mark as
   Unread, Add sender to Summary, Mute notifications and Move to Other, which here are over the thread,
   under ⋮ More, or in "To: me ⌄" (Move to Other only while the inbox is split). The ⋮ on the bar
   under a selection has Labels or Move to, Mark as important or not important (on Gmail), Pin, and
@@ -630,13 +630,13 @@ E2E_HEADLESS=1 npm run test:e2e    # builds, then drives the app, including a ho
 python3 -m unittest server/test_xrnmail_sync.py server/test_deploy.py   # the sync service (needs bcrypt)
 ```
 
-About 770 unit tests and 160 UI tests. The UI tests run the built app on a throwaway profile
+About 1,050 unit tests and 185 UI tests. The UI tests run the built app on a throwaway profile
 against the fake Gmail, with links and file opens recorded rather than opened and no lookups on the
 network. `E2E_HEADLESS=1` keeps their windows off the desktop; without it a tiling window manager
 makes them too narrow for three panes. CI (`.github/workflows/ci.yml`) runs the type check, the unit
 tests and a build, and the UI tests under `xvfb-run`, on every pull request.
 
-`SHOTS=<folder> E2E_HEADLESS=1 npx playwright test shots` takes about a hundred pictures of the app
+`SHOTS=<folder> E2E_HEADLESS=1 npx playwright test shots` takes well over a hundred pictures of the app
 with made-up mail, in light and dark, for looking it over.
 
 ## Licence
