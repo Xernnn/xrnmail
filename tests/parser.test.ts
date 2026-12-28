@@ -26,6 +26,18 @@ const hanging = (): Worker => new Worker(
   { eval: true }
 )
 
+/** A thread that takes [ms] over each message, one after another, and is stopped by one that says so. */
+const slow = (ms: number): Worker => new Worker(
+  `const { parentPort } = require('node:worker_threads')
+   parentPort.on('message', (job) => {
+     if (Buffer.from(job.source).includes('stop the thread')) process.exit(134)
+     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})
+     parentPort.postMessage({ id: job.id, answer: { subject: 'From the thread' } })
+   })
+   parentPort.postMessage({ ready: true })`,
+  { eval: true }
+)
+
 describe('reading mail off the main process', () => {
   it('gives what the thread read, for each message asked for', async () => {
     const parser = new Parser(() => answering({ subject: 'From the thread' }))
@@ -51,6 +63,26 @@ describe('reading mail off the main process', () => {
     expect((await behind).subject).toBe('From the thread')
     expect((await parser.parse(RAW)).subject).toBe('From the thread')
     expect(started).toBe(2)
+    await parser.close()
+  })
+
+  // It was read again on the main process, which a message that fills the memory there is ends as well.
+  it('gives up on a message that stops the thread, never reading it here, and reads the rest on a new one', async () => {
+    let started = 0
+    const parser = new Parser(() => (started++, slow(0)))
+    const bad = Buffer.from('Subject: stop the thread\r\n\r\nHi')
+    const read = await Promise.allSettled([parser.parse(RAW), parser.parse(bad), parser.parse(RAW), parser.parse(bad), parser.parse(RAW)])
+    expect(read.map((one) => (one.status === 'fulfilled' ? one.value.subject : 'unread'))).toEqual(
+      ['From the thread', 'unread', 'From the thread', 'unread', 'From the thread']
+    )
+    expect(started).toBe(3)
+    await parser.close()
+  })
+
+  it('counts a message\'s time from when the thread comes to it, not while others are read before it', async () => {
+    const parser = new Parser(() => slow(250), 700)
+    const read = await Promise.allSettled(Array.from({ length: 5 }, () => parser.parse(RAW)))
+    expect(read.map((one) => one.status)).toEqual(Array.from({ length: 5 }, () => 'fulfilled'))
     await parser.close()
   })
 
