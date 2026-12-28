@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type WheelEvent } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type WheelEvent } from 'react'
 import { plainName } from '@shared/names'
 import { openRate, sortSenders, type SenderOrder } from '@shared/senders'
 import { chipLabel, readRecipient, splitRecipients } from '@shared/recipients'
@@ -62,9 +62,9 @@ function Card({ file, look, say }: { file: RowFile; look(): void; say(text: stri
   )
 }
 
-export function Row(props: {
+interface RowProps {
   row: ThreadRow
-  account: AccountView | undefined
+  account: Pick<AccountView, 'email' | 'color'> | undefined
   own: string[]
   /** Several accounts share this list, so each row says whose it is. */
   many: boolean
@@ -94,7 +94,9 @@ export function Row(props: {
   /** One of its cards pressed, for a file that's looked at here. The thread isn't opened, or read. */
   look(file: RowFile): void
   say(text: string): void
-}): ReactNode {
+}
+
+function Row(props: RowProps): ReactNode {
   const { row, account, own, many, bins, assistant, on, picked, open, pick, act, swiped, drag } = props
   const [shift, setShift] = useState(0)
   const moved = useRef(0)
@@ -211,6 +213,31 @@ export function Row(props: {
     </div>
   )
 }
+
+/** What the list does for a row, told which. */
+export interface RowActs {
+  open(row: ThreadRow): void
+  pick(row: ThreadRow, range: boolean): void
+  act(row: ThreadRow, action: MailAction, label?: string): void
+  snooze(row: ThreadRow): void
+  swiped(row: ThreadRow, action: SwipeAction): void
+  menu(row: ThreadRow, x: number, y: number): void
+  drag(row: ThreadRow, event: DragEvent): void
+  look(file: RowFile): void
+  say(text: string): void
+}
+
+/** A row drawn again only when something it's drawn from is another, and not each time anything in
+ *  the window changes. So [does] has to be the same one every time, and [day] and [clock24] are here
+ *  because a row's time is written by them. */
+export const ListRow = memo(function ListRow({ does, ...shown }: Omit<RowProps, keyof RowActs> & { does: RowActs; day: string; clock24: boolean }): ReactNode {
+  const { row } = shown
+  return (
+    <Row {...shown} open={() => does.open(row)} pick={(event) => does.pick(row, event.shiftKey)} act={(action, label) => does.act(row, action, label)}
+      snooze={() => does.snooze(row)} swiped={(action) => does.swiped(row, action)} menu={(x, y) => does.menu(row, x, y)}
+      drag={(event) => does.drag(row, event)} look={does.look} say={does.say} />
+  )
+})
 
 export function DraftRow(props: { draft: Draft; account?: AccountView; open(): void; discard(): void }): ReactNode {
   const { draft, account, open, discard } = props
