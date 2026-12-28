@@ -343,7 +343,9 @@ export function App(): ReactNode {
   useEffect(() => {
     const wanted = asks.list.ask(JSON.stringify([query, limit]))
     if (SOLO || query.kind === 'drafts' || query.kind === 'subscriptions') return setRows([])
-    const wait = listNow.current ? 0 : 120
+    // Typing in the search box, and changes that come close together, are waited out while there's a list
+    // to look at. In its place a skeleton is up, once Settings have said which inbox it's for.
+    const wait = listNow.current || (rows === null && profile !== null) ? 0 : 120
     listNow.current = false
     const timer = setTimeout(() => {
       void window.mail.list(query as ListQuery, limit).then((found) => {
