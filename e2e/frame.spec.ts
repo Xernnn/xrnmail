@@ -40,3 +40,19 @@ test('a message as tall as its window is given one height, and does not grow for
   await page.frameLocator('.body-frame').getByText('Questions? Write to us.').scrollIntoViewIfNeeded()
   await expect(page.frameLocator('.body-frame').getByText('Questions? Write to us.')).toBeInViewport()
 })
+
+test('a link drawn on a part of a picture opens, as any link does', async () => {
+  run = await launch({ size: [1400, 900] })
+  const { page, gmail } = run
+  const picture = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
+  gmail.add(rawMail({
+    subject: 'The spring sale',
+    html: `<table width="400"><tr><td><img src="${picture}" width="400" height="200" usemap="#parts" alt="Sale"><map name="parts"><area shape="rect" coords="0,0,200,200" href="https://shop.example/shoes"><area shape="rect" coords="200,0,400,200" href="https://shop.example/hats"></map></td></tr></table>`
+  }), { arrived: earlier(2), thread: 77n })
+  await signIn(run)
+  await page.locator('.threads').getByText('The spring sale').click()
+  const image = page.frameLocator('.body-frame').locator('img')
+  await expect(image).toBeVisible()
+  await image.click({ position: { x: 300, y: 100 }, force: true })
+  await expect.poll(() => run.opened()).toEqual(['https://shop.example/hats'])
+})

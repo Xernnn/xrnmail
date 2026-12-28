@@ -310,8 +310,9 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
     watcher.current = new ResizeObserver(resized)
     watcher.current.observe(doc.body)
     watcher.current.observe(el)
-    const linkAt = (target: EventTarget | null): HTMLAnchorElement | null =>
-      (target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+    // An area is a link too: a part of a picture, as newsletters made in a drawing program have.
+    const linkAt = (target: EventTarget | null): HTMLAnchorElement | HTMLAreaElement | null =>
+      (target as Element | null)?.closest?.<HTMLAnchorElement | HTMLAreaElement>('a[href], area[href]') ?? null
     doc.addEventListener('click', (event) => {
       const link = linkAt(event.target)
       event.preventDefault()
