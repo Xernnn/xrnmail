@@ -524,11 +524,20 @@ def finite(value):
     return True
 
 
+def as_json(doc):
+    """The bytes of a document. Half of an emoji, left where a device cut a long name short, has no
+    UTF-8 of its own; JSON's \\u can say it, so a document with one is written out that way."""
+    try:
+        return json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()
+    except UnicodeEncodeError:
+        return json.dumps(doc, separators=(",", ":")).encode()
+
+
 def write_json(path, doc):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    with open(tmp, "wb") as f:
+        f.write(as_json(doc))
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
@@ -784,7 +793,7 @@ class Handler(BaseHTTPRequestHandler):
             doc = read_doc(where) if where else None
             if not isinstance(doc, dict) or not isinstance(doc.get("version"), int):
                 return self.send(404, "not found")
-            body = json.dumps(doc.get("data") or {}, ensure_ascii=False, separators=(",", ":"))
+            body = as_json(doc.get("data") or {})
             return self.send(200, body, "application/json; charset=utf-8", doc_headers(doc))
         if path.startswith("/update/"):
             return self.update_file(path[len("/update/"):])
@@ -819,7 +828,7 @@ class Handler(BaseHTTPRequestHandler):
         if tag and doc.get("tag"):
             # Whether the device can take this as newer than its own, or must merge first.
             headers["X-Follows"] = "1" if tag == doc["tag"] or tag in doc.get("trail", ()) else "0"
-        body = json.dumps(doc.get("data") or {}, ensure_ascii=False, separators=(",", ":"))
+        body = as_json(doc.get("data") or {})
         self.send(200, body, "application/json; charset=utf-8", headers)
 
     # A GET's answer without its body, as curl -I and monitors ask: http.server answered 501
