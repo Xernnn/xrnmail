@@ -1644,6 +1644,22 @@ describe('attachments kept on the laptop', () => {
     expect(wholes()).toBe(before + 1)
   })
 
+  it('of a message that can\'t be read, are fetched once and not again after every pass', async () => {
+    // More headers than the parser takes, in a message too big to keep as it arrived.
+    const raw = `From: a@example.com\nSubject: Broken\n${`X-Filler: ${'x'.repeat(900)}\n`.repeat(5000)}\nwords`
+    gmail.add(raw, { arrived: past(2) })
+    gmail.add(rawMail({ subject: 'Scans', attachments: [scan('a'), scan('b')] }), { arrived: past(3) })
+    await service.syncAll()
+    // The one after it still comes in.
+    await eventually(() => expect(kept.has(fileKey(store.fileMail(idOf('Scans')) as MailWithFiles))).toBe(true))
+    const before = wholes()
+    clock += 11 * 60_000
+    gmail.add(rawMail({ subject: 'Next' }), { arrived: past(1) })
+    await service.syncAll()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    expect(wholes()).toBe(before + 1) // only the new message
+  })
+
   it('go with their mail, and with their account', async () => {
     gmail.add(rawMail({ subject: 'Old', attachment: { name: 'a.txt', type: 'text/plain', body: 'one' } }), { arrived: past(3) })
     gmail.add(rawMail({ subject: 'New', attachment: { name: 'b.txt', type: 'text/plain', body: 'two' } }), { arrived: past(2) })
