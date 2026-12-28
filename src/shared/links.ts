@@ -1,4 +1,5 @@
 import { organization } from './domains'
+import { plainName } from './names'
 
 /** A link whose words name one place and whose address goes to another: what the words show, and
  *  where it really goes. */
@@ -19,6 +20,15 @@ function hostOf(domain: string): string {
   }
 }
 
+/** What's before an @, read back from how an address writes it, or as it's written when that can't be. */
+function named(username: string): string {
+  try {
+    return decodeURIComponent(username)
+  } catch {
+    return username
+  }
+}
+
 /**
  * Whether a link in a message isn't going where it says: its words are an address or a domain at
  * another company than the one it goes to, or the address dresses itself up with a name before an @
@@ -34,8 +44,9 @@ export function oddLink(href: string, words: string): OddLink | null {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
   const host = url.hostname
-  if (url.username || url.password) return { host, shown: decodeURIComponent(url.username) || host }
-  const said = ONLY_AN_ADDRESS.exec(words.trim().slice(0, 2048))?.[1]
+  if (url.username || url.password) return { host, shown: plainName(named(url.username)) || host }
+  // As they look, not as they're written: a character that draws nothing, or one that's drawn wide.
+  const said = ONLY_AN_ADDRESS.exec(plainName(words.slice(0, 4096)).normalize('NFKC').trim().slice(0, 2048))?.[1]
   if (!said) return null
   const shown = hostOf(said)
   if (!shown || organization(shown) === organization(host)) return null
