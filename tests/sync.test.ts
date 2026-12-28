@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ImapSource, type ImapConfig } from '@main/source'
 import { Store } from '@main/store'
 import { ImapWriter } from '@main/writer'
-import { syncAccount, type SyncOptions } from '@main/sync'
+import { syncAccount, type Looked, type SyncOptions } from '@main/sync'
 import { FakeGmail, rawMail } from './fake-gmail'
 
 const DAY = 86_400_000
@@ -128,6 +128,76 @@ describe('a first sync', () => {
     }
     expect(cut('Long')).toBe(true)
     expect(cut('Short')).toBe(false)
+  })
+})
+
+describe("a folder that hasn't changed", () => {
+  const looked = new Map<string, Looked>()
+  const asked = (): string[] => gmail.commands.filter((c) => /SEARCH|FETCH/i.test(c))
+  const again = async (over: Partial<SyncOptions> = {}): ReturnType<typeof sync> => {
+    gmail.commands = []
+    return sync({ looked, ...over })
+  }
+  const subjects = (): string[] => store.list({ kind: 'inbox' }, now + 1000).map((r) => r.subject).sort()
+
+  beforeEach(async () => {
+    looked.clear()
+    gmail.add(rawMail({ subject: 'One' }))
+    gmail.add(rawMail({ subject: 'Two' }), { arrived: new Date(now - 60 * DAY) })
+    await sync({ looked })
+  })
+
+  it('is opened and not read again', async () => {
+    await again()
+    expect(gmail.commands.filter((c) => c.startsWith('EXAMINE'))).toHaveLength(3)
+    expect(asked()).toEqual([])
+    expect(subjects()).toEqual(['One'])
+  })
+
+  it('is read once something came, went or was read', async () => {
+    const third = gmail.add(rawMail({ subject: 'Three' }))
+    expect((await again()).added).toBe(1)
+    gmail.change(third, ['\\Inbox'], ['\\Seen'])
+    expect((await again()).changed).toBe(1)
+    // CONDSTORE alone doesn't make a server raise HIGHESTMODSEQ for mail that goes.
+    gmail.remove(third)
+    gmail.modseq--
+    expect((await again()).removed).toBe(1)
+    await again()
+    expect(asked()).toEqual([])
+    expect(subjects()).toEqual(['One'])
+  })
+
+  it('is read for a longer window, after an hour, and once the account was wiped', async () => {
+    await again({ backfillDays: 90 })
+    expect(subjects()).toEqual(['One', 'Two'])
+    await again({ backfillDays: 90, now: now + 59 * 60_000 })
+    expect(asked()).toEqual([])
+    await again({ backfillDays: 90, now: now + 61 * 60_000 })
+    expect(asked()).not.toEqual([])
+    store.wipeAccount(ACCOUNT)
+    expect((await again({ backfillDays: 90, now: now + 62 * 60_000 })).added).toBe(2)
+  })
+
+  it('is read again when a message it listed never came', async () => {
+    const third = gmail.add(rawMail({ subject: 'Three' }))
+    const fetch = ImapSource.prototype.fetch
+    ImapSource.prototype.fetch = async function* () {} // listed, and then nothing was sent
+    try {
+      expect((await again()).added).toBe(0)
+    } finally {
+      ImapSource.prototype.fetch = fetch
+    }
+    expect((await again()).added).toBe(1)
+    expect(store.uids(ACCOUNT, '@all').has(third)).toBe(true)
+  })
+
+  it('is read every time where the server has no way to say so', async () => {
+    gmail.options.condstore = false
+    await again()
+    const uid = gmail.mails[0]!.uid
+    gmail.change(uid, ['\\Inbox'], ['\\Seen'])
+    expect((await again()).changed).toBe(1)
   })
 })
 

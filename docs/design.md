@@ -35,6 +35,9 @@ filter on `bin = 0`.
 - Threads on other servers are the hash of the first Message-ID in `References`, so a thread can span
   folders. `Store.thread` shows a message once when it's in two.
 - Servers without CONDSTORE can't say what changed, so flags are read again each pass.
+- A folder whose UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ and number of messages are what the last whole
+  look at it found hasn't changed, so a pass opens it and asks nothing more. Once an hour, after a
+  start, and for a longer window it's read in full anyway.
 - Connections are `tls` or `starttls`, and STARTTLS is required rather than tried, so a server that stops
   offering it never gets the password. Plain text isn't accepted from the form. The fake servers use a
   value that only code can set.

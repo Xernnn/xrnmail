@@ -1129,6 +1129,7 @@ describe('a search the server turns down', () => {
     expect(landed).toHaveBeenCalledTimes(1)
     landed.mockClear()
     service.act([ref('Fresh')], { kind: 'archive' })
+    gmail.modseq++ // something changed there, so it's searched
     gmail.refuseSearch.add(gmail.allMail)
     await service.syncAll()
     expect(service.accounts()[0]?.error).toBe("Couldn't reach Gmail.")

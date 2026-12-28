@@ -34,7 +34,7 @@ import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, threadOf, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
 import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store, StoredMail, MailWithFiles } from './store'
-import { syncAccount, type Ruled } from './sync'
+import { syncAccount, type Looked, type Ruled } from './sync'
 import { heldAsNew, inInbox, namesSender, screening, wasSent } from './screener'
 import { Refused, type MailWriter, type Moved } from './writer'
 import { batchSettings, identity as checkedIdentity, profile, MOST_LISTED, summarySettings, texts } from './checks'
@@ -525,6 +525,8 @@ export class MailService {
   private rewatches = new Map<string, { losses: number; timer: NodeJS.Timeout | null }>()
   /** Something arrived, or a sync was asked for, during a sync, too late for it to have seen. */
   private syncAgain = new Set<string>()
+  /** Each account's folders as its last passes left them (sync.ts). */
+  private looked = new Map<string, Map<string, Looked>>()
   /** Each account's pass under way, by its connection, and those cut short because the network changed. */
   private passing = new Map<string, MailSource>()
   private readonly cut = new WeakSet<MailSource>()
@@ -1014,6 +1016,7 @@ export class MailService {
     this.store.deleteMeta(`folders:${email}`)
     this.tokens.delete(email)
     this.notes.delete(email)
+    this.looked.delete(email)
     this.store.wipeAccount(email)
     for (const draft of this.store.forgetAccount(email)) {
       this.deps.files.clear(draft)
@@ -1236,6 +1239,8 @@ export class MailService {
     /** Who sent new mail, held or not. */
     const senders: string[] = []
     const blocked: number[] = []
+    const looked = this.looked.get(email) ?? new Map<string, Looked>()
+    this.looked.set(email, looked)
     let source: MailSource | null = null
     const started = performance.now()
     try {
@@ -1256,6 +1261,7 @@ export class MailService {
           this.deps.changed()
         },
         busy: (box) => this.store.busyUids(email, box),
+        looked,
         stopped: removed,
         sort: (mail) => sortMail(mail, own, focusRules.get(mail.from.address.toLowerCase()) ?? null, knows(mail.from.address)),
         parse: this.deps.parse,
