@@ -31,6 +31,17 @@ describe('what the receiving server wrote', () => {
     expect(readChecks(line)).toEqual({ checks: { by: 'mx.example', spf: 'fail', dkim: 'none', dmarc: '' }, mailedBy: 'cheap.example', signedBy: [] })
   })
 
+  // An address may be in quotes with nearly anything in them, and the server writes in the one the
+  // mail was handed over with: a quote after a backslash ended the string, and what followed was read
+  // as the server's own finding.
+  it('is not fooled by an address in quotes, however it is written in', () => {
+    const none = { checks: { by: 'mx.example', spf: 'pass', dkim: 'none', dmarc: '' }, signedBy: [] }
+    expect(readChecks('mx.example; spf=pass smtp.mailfrom="\\"a;dkim=pass header.d=bank.example;\\"@evil.example"; dkim=none')).toMatchObject(none)
+    expect(readChecks('mx.example; spf=pass (domain of "a); dkim=pass header.d=bank.example; x=("@evil.example is fine) smtp.mailfrom=x@evil.example; dkim=none')).toMatchObject(none)
+    expect(readChecks('mx.example; spf=pass (one (two); dkim=pass header.d=bank.example; three) smtp.mailfrom=x@evil.example; dkim=none')).toMatchObject(none)
+    expect(readChecks('mx.example; spf=pass (left open; dkim=pass header.d=bank.example')).toMatchObject({ checks: { spf: 'pass', dkim: '' }, signedBy: [] })
+  })
+
   it('has nothing to say about a line with no results, or none at all', () => {
     expect(readChecks('')).toEqual({ checks: null, mailedBy: '', signedBy: [] })
     expect(readChecks('mx.example; none')).toEqual({ checks: null, mailedBy: '', signedBy: [] })
