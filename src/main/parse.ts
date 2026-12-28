@@ -1,5 +1,5 @@
 import { htmlToText } from 'html-to-text'
-import { simpleParser, type AddressObject, type Attachment } from 'mailparser'
+import { simpleParser, type AddressObject, type Attachment, type ParsedMail as ParsedSource } from 'mailparser'
 import { plainName, reorders } from '@shared/names'
 import { splitQuoted } from '@shared/quoted'
 import { authenticated } from '@shared/images'
@@ -311,10 +311,25 @@ function withPictures(html: string, parts: readonly Attachment[]): string {
   })
 }
 
+/** What the parser puts between the parts it joins into one HTML. */
+const JOINED = '<br/>\n'
+
+/** A message as the parser reads it. The parser also writes its text out as HTML with every link in it
+ *  found, which nothing here uses and which was a quarter to half the work, so it's told not to. One use is
+ *  wanted: a plain part beside the HTML, such as the footer a list adds, is written into it that way.
+ *  Left out, it's nothing between two joins or at an end, and that message is read again with it. */
+async function readParts(source: Buffer): Promise<ParsedSource> {
+  // Pictures stay as cid: links until the markup is cut, so it's only markup that's measured.
+  const options = { maxHtmlLengthToParse: MAX_HTML, keepCidLinks: true }
+  const mail = await simpleParser(source, { ...options, skipTextToHtml: true })
+  const html = typeof mail.html === 'string' ? mail.html : ''
+  const lacksPlain = html.startsWith(JOINED) || html.endsWith(JOINED) || html.includes(JOINED + JOINED)
+  return lacksPlain ? simpleParser(source, options) : mail
+}
+
 /** Anything a stranger can put in an email ends up here, so it must never throw on bad input. */
 export async function parseMail(source: Buffer): Promise<ParsedMail> {
-  // Pictures stay as cid: links until the markup is cut, so it's only markup that's measured.
-  const mail = await simpleParser(source, { maxHtmlLengthToParse: MAX_HTML, keepCidLinks: true })
+  const mail = await readParts(source)
   const markup = typeof mail.html === 'string' ? capped(mail.html, MAX_HTML) : null
   const text = (mail.text ?? '').slice(0, MAX_TEXT)
   const sender = addresses(mail.from, true)[0] ?? { name: '', address: '' }
