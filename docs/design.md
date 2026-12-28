@@ -778,7 +778,10 @@ Each lookup tells someone something, so the rules are about when and how:
   pixels (a chosen photo, a hundred million) isn't drawn at all, since a few kilobytes of JPEG can
   say it's 60,000 pixels square and take gigabytes to decode in the main process. An
   SVG is shown only as an `<img>`, where scripts don't run and nothing loads, never placed in the
-  page. A picture that fails to draw shows initials.
+  page. It's drawn by the page all the same, which waits for it, so a logo may be made only of SVG
+  Tiny PS's shapes, gradients and words, with eight repeats (`plainLogo`): copies of copies held the
+  window still for good. Any other is refused, and the site's icon is asked for instead. A picture
+  that fails to draw shows initials.
 - **Testing.** The sources are passed in. Unit tests answer from lists, and the UI tests from files
   named in `XRNMAIL_PICTURES`; without them a test looks nothing up, so no test reaches the network.
 
