@@ -1,3 +1,4 @@
+import { written } from '@shared/moments'
 import type { Address, Facts } from '@shared/types'
 
 const DAY_MS = 86_400_000
@@ -10,7 +11,7 @@ export const setClock24 = (on: boolean): void => {
 }
 
 export const clock = (at: number): string =>
-  new Date(at).toLocaleTimeString([], { hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12 })
+  written(at, { hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12 })
 
 /** The list's time: a clock today, a short date any other day. */
 export function shortTime(at: number, now = Date.now()): string {
@@ -18,7 +19,7 @@ export function shortTime(at: number, now = Date.now()): string {
   const today = new Date(now)
   if (then.toDateString() === today.toDateString()) return clock(at)
   const sameYear = then.getFullYear() === today.getFullYear()
-  return then.toLocaleDateString([], { day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' })
+  return written(at, { day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' })
 }
 
 /** When a snoozed thread comes back: a clock today, the day and a clock within the week, a date and
@@ -27,8 +28,8 @@ export function comesBack(at: number, now = Date.now()): string {
   const days = daysBetween(now, at)
   if (days <= 0) return clock(at)
   const day = days < 7
-    ? new Date(at).toLocaleDateString([], { weekday: 'short' })
-    : new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' })
+    ? written(at, { weekday: 'short' })
+    : written(at, { day: 'numeric', month: 'short', year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' })
   return `${day} ${clock(at)}`
 }
 
@@ -51,7 +52,7 @@ export function dayGroup(at: number, now = Date.now()): string {
   const then = new Date(at)
   const today = new Date(now)
   if (then.getFullYear() === today.getFullYear() && then.getMonth() === today.getMonth()) return 'This month'
-  return then.toLocaleDateString([], { month: 'long', year: then.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
+  return written(at, { month: 'long', year: then.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
 }
 
 /** The same test as `isVip` in the main process's batches.ts: an address, or a whole @domain. */
@@ -66,14 +67,14 @@ export function straightThrough(address: string, vip: string[]): boolean {
 
 /** A day and a time, with the year when it isn't this one, as the list has it. */
 export const longTime = (at: number, now = Date.now()): string =>
-  new Date(at).toLocaleString([], {
+  written(at, {
     weekday: 'short', day: 'numeric', month: 'short', year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric',
     hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12
   })
 
 /** Every part of a moment, to the second and with its zone, for a message's details. */
 export const fullTime = (at: number): string =>
-  new Date(at).toLocaleString([], {
+  written(at, {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
     hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', second: '2-digit', hour12, timeZoneName: 'short'
   })
