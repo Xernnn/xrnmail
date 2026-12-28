@@ -17,6 +17,7 @@ import { CantShow, Reader, type Panel, type ReplyKind } from './Reader'
 import { SettingsDialog, type Tab } from './Settings'
 import { follow, hintFor, keyList, keyName, keysFor, MODIFIERS, type KeyChanges, type KeyCommand, type KeySet, type Waiting } from '@shared/keys'
 import { ruleFrom, type RuleEdit } from '@shared/rules'
+import { whileShown } from '@shared/shown'
 import { cleanSidebar, placeOf, savedAt, withoutSaved, withSaved, type SavedSearch, type SidebarChoice } from '@shared/sidebar'
 import { soloFrom } from '@shared/solo'
 import { COMPLETIONS } from '@shared/query'
@@ -182,6 +183,8 @@ export function App(): ReactNode {
   const [searchFocus, setSearchFocus] = useState(false)
   const [searchPick, setSearchPick] = useState(-1)
   const listAsked = useRef(0)
+  /** The list on screen is from before the window was put away, so the next one isn't waited with. */
+  const listNow = useRef(false)
   const anchor = useRef<number | null>(null)
   /** A draft on its way to the composer, which Esc can still call off. */
   const starting = useRef<{ off: boolean } | null>(null)
@@ -209,7 +212,12 @@ export function App(): ReactNode {
     setQuestion({ ...asking, answer: (yes) => { setQuestion(null); resolve(yes) } })
   }), [])
 
-  useEffect(() => window.mail.onChanged(bump), [bump])
+  // In the tray nothing is asked for: a refresh there costs as much as one that's seen, and it would
+  // mark what has just come into the open thread as read. It catches up as it's shown.
+  useEffect(() => whileShown(document, window.mail.onChanged, (missed) => {
+    listNow.current ||= missed
+    bump()
+  }), [bump])
   // A selection let go of takes its bar's menus with it.
   useEffect(() => { if (picked.size === 0) setBulkMenu(null) }, [picked.size])
   useEffect(() => {
@@ -331,6 +339,8 @@ export function App(): ReactNode {
   useEffect(() => {
     if (SOLO || query.kind === 'drafts' || query.kind === 'subscriptions') return setRows([])
     const asked = ++listAsked.current
+    const wait = listNow.current ? 0 : 120
+    listNow.current = false
     const timer = setTimeout(() => {
       void window.mail.list(query as ListQuery, limit).then((found) => {
         if (asked === listAsked.current) setRows(found)
@@ -338,7 +348,7 @@ export function App(): ReactNode {
       const text = query.kind === 'search' ? query.text : null
       if (text === null) setUnsearched([])
       else void window.mail.unsearched(text).then((missed) => { if (asked === listAsked.current) setUnsearched(missed) })
-    }, 120)
+    }, wait)
     return () => clearTimeout(timer)
   }, [JSON.stringify(query), version, reads, limit, relisted])
 
