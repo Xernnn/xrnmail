@@ -28,3 +28,13 @@ export function fitTo(view: number, wide: number, share: number): Fit {
   // Rounded down, so the last fraction of a pixel never brings the sideways scroll back.
   return { scale: Math.max(SMALLEST, Math.floor((view / wide) * 1000) / 1000), boxWide: false }
 }
+
+/** A length in parts of the window's height, in CSS: a number and vh, or svh, lvh or dvh, where a value
+ *  can start. A class named h-100vh isn't one. */
+const OF_WINDOW = /(?<=[\s:(,*/+])([-+]?(?:\d{1,9}(?:\.\d{0,9})?|\.\d{1,9}))[sld]?vh\b/gi
+
+/** CSS with its shares of the window's height in pixels, for a window [height] pixels tall. In a frame
+ *  made as tall as its message, 100vh is the message's own height, which nothing can be as tall as and
+ *  have a margin: the two would make each other taller for as long as the message is open. */
+export const fixedHeights = (css: string, height: number): string =>
+  css.replace(OF_WINDOW, (_whole, share: string) => `${Math.round(Number(share) * height) / 100}px`)
