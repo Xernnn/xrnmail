@@ -16,6 +16,7 @@ import { FolderMenu, IconButton, Popover, setLaterTimes, TimeMenu } from './Menu
 import { CantShow, Reader, type Panel, type ReplyKind } from './Reader'
 import { SettingsDialog, type Tab } from './Settings'
 import { follow, hintFor, keyList, keyName, keysFor, MODIFIERS, type KeyChanges, type KeyCommand, type KeySet, type Waiting } from '@shared/keys'
+import { Latest } from '@shared/latest'
 import { ruleFrom, type RuleEdit } from '@shared/rules'
 import { whileShown } from '@shared/shown'
 import { cleanSidebar, placeOf, savedAt, withoutSaved, withSaved, type SavedSearch, type SidebarChoice } from '@shared/sidebar'
@@ -182,7 +183,8 @@ export function App(): ReactNode {
   const [searches, setSearches] = useState<string[]>([])
   const [searchFocus, setSearchFocus] = useState(false)
   const [searchPick, setSearchPick] = useState(-1)
-  const listAsked = useRef(0)
+  /** What the list and the reader last asked for, so a late answer about something else is left. */
+  const [asks] = useState(() => ({ list: new Latest(), thread: new Latest() }))
   /** The list on screen is from before the window was put away, so the next one isn't waited with. */
   const listNow = useRef(false)
   const anchor = useRef<number | null>(null)
@@ -337,17 +339,17 @@ export function App(): ReactNode {
   // it opened, and j would have nowhere to go on from.
   const query = active.kind === 'unread' && open ? { ...active, keep: open } : active
   useEffect(() => {
+    const wanted = asks.list.ask(JSON.stringify([query, limit]))
     if (SOLO || query.kind === 'drafts' || query.kind === 'subscriptions') return setRows([])
-    const asked = ++listAsked.current
     const wait = listNow.current ? 0 : 120
     listNow.current = false
     const timer = setTimeout(() => {
       void window.mail.list(query as ListQuery, limit).then((found) => {
-        if (asked === listAsked.current) setRows(found)
+        if (wanted()) setRows(found)
       })
       const text = query.kind === 'search' ? query.text : null
       if (text === null) setUnsearched([])
-      else void window.mail.unsearched(text).then((missed) => { if (asked === listAsked.current) setUnsearched(missed) })
+      else void window.mail.unsearched(text).then((missed) => { if (wanted()) setUnsearched(missed) })
     }, wait)
     return () => clearTimeout(timer)
   }, [JSON.stringify(query), version, reads, limit, relisted])
@@ -358,6 +360,7 @@ export function App(): ReactNode {
   const remember = SOLO !== null || active.kind !== 'recent'
 
   useEffect(() => {
+    const wanted = asks.thread.ask(open ? keyOf(open) : '')
     if (!open) return setMessages([])
     // A thread a search found on the server is fetched first: the one before doesn't stay on show meanwhile.
     if (messages[0]?.thread !== open.thread && rows?.some((row) => row.older && row.account === open.account && row.thread === open.thread)) setMessages([])
@@ -375,8 +378,10 @@ export function App(): ReactNode {
         }
       }
       if (SOLO && found.length === 0 && (undoingNow.current || epoch !== undoEpoch.current)) return // the read after the Undo says
+      // Opening it read it, or saw to its reminder, and the row should say so.
+      if (read && found.some((m) => !m.seen || m.remind?.fired)) setReads((n) => n + 1)
+      if (!wanted()) return // another thread is open by now
       setMessages(found)
-      setReads((n) => n + 1) // opening it read it, and the row should say so
       if (SOLO) setMissing(found.length === 0)
       else if (found.length === 0) setOpen(null) // gone from the server while on screen
     })()
