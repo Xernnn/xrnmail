@@ -192,12 +192,19 @@ function looksBulk(lines: readonly { key: string; line: string }[]): boolean {
     !PLAIN_MAIL.test(header('auto-submitted'))
 }
 
+/** The most of a message's HTML its preview is made from: what's new in it comes first, and Gmail
+ *  itself shows no more than 102 KB of a message. */
+const PREVIEW_HTML = 256 * 1024
+
 const PREVIEW_TEXT = {
   wordwrap: false as const,
-  limits: { maxDepth: 200, maxInputLength: MAX_HTML },
+  limits: { maxDepth: 200 },
   selectors: [
     ...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((selector) => ({ selector, options: { uppercase: false } })),
-    { selector: 'table', format: 'dataTable', options: { uppercaseHeaderCells: false } },
+    // Each cell is a line of its own. Laid out as a table instead, a cell takes as many places as its
+    // colspan and rowspan say, and every line after a wide one is padded to its width: a few bytes of
+    // a stranger's filled the memory there is.
+    ...['table', 'tr', 'td', 'th'].map((selector) => ({ selector, format: 'block', options: { leadingLineBreaks: 1, trailingLineBreaks: 1 } })),
     { selector: 'a', options: { ignoreHref: true } },
     { selector: 'img', format: 'skip' },
     { selector: 'hr', format: 'skip' }
@@ -207,10 +214,11 @@ const PREVIEW_TEXT = {
 /** A picture written into HTML, which says nothing in a preview and can be most of the HTML's length. */
 const PICTURE_DATA = /\bdata:image\/[\w.+-]{1,40};base64,[\w+/=]{200,}/gi
 
-/** What a mail's HTML says, for a preview: no shouted headings, no addresses, no picture names. */
-const readableHtml = (html: string): string => {
+/** What a mail's HTML says, for a preview: no shouted headings, no addresses, no picture names. No more
+ *  than [most] of it is read. */
+const readableHtml = (html: string, most = MAX_HTML): string => {
   try {
-    return htmlToText(html.replace(PICTURE_DATA, ''), PREVIEW_TEXT)
+    return htmlToText(html.replace(PICTURE_DATA, '').slice(0, most), PREVIEW_TEXT)
   } catch {
     return ''
   }
@@ -262,8 +270,8 @@ export function makeSnippet(text: string, html: string | null = null): string {
   const tidy = (words: string): string => withoutBrowserLine(splitQuoted(words).fresh).replace(STAND_INS, ' ').replace(NOISE, ' ')
     .replace(EMPTY_BRACKETS, ' ').replace(/\s+/g, ' ').replace(/ ([,.;:!?])/g, '$1').trim()
   // A plain part that's HTML is read as HTML: the message's own HTML part if it has one, or itself.
-  const plain = looksLikeHtml(text) ? readableHtml(html ?? text) : decoded(text)
-  const preview = tidy(plain) || (html ? tidy(readableHtml(html)) : '') || plain.replace(/\s+/g, ' ').trim()
+  const plain = looksLikeHtml(text) ? readableHtml(html ?? text, PREVIEW_HTML) : decoded(text)
+  const preview = tidy(plain) || (html ? tidy(readableHtml(html, PREVIEW_HTML)) : '') || plain.replace(/\s+/g, ' ').trim()
   return preview.slice(0, SNIPPET)
 }
 
