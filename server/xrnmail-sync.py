@@ -58,10 +58,7 @@ of each day in daily/ for KEEP_DAYS.
     python3 xrnmail-sync.py --data ~/xrnmail-sync/data --users ~/.config/xrn-sync/users
 """
 import argparse
-import base64
 import hashlib
-import hmac
-import ipaddress
 import json
 import math
 import os
@@ -83,10 +80,6 @@ MAX_BODY = 8 * 1024 * 1024
 # How many lists and objects deep a document may go. The apps' own nest a handful; json.dump gives
 # up near a thousand (the recursion limit), while json.loads takes thousands, more on Python 3.14.
 MAX_DEPTH = 32
-FAIL_DELAY_S = 2  # after a wrong password
-AUTH_CACHE_S = 600  # a bcrypt check costs ~0.3s on a phone; don't pay it per request
-FAIL_LIMIT = 10  # wrong logins from one address within FAIL_WINDOW_S, then 429 until they age out
-FAIL_WINDOW_S = 15 * 60
 MAX_WAIT_S = 30  # Funnel and phones' networks drop a quiet connection not long after
 GONE_CHECK_S = 1  # how often a long-poll looks whether its caller has gone
 MAX_PRESENCE_BODY = 1024
@@ -95,7 +88,6 @@ KEEP_VERSIONS = 20
 KEEP_DAYS = 60
 KEEP_TAGS = 1000  # a device this many writes behind is asked, as it can't be told it's on the same line
 PREFIX = "/xrnmail"
-USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 HISTORY_ID = re.compile(r"\d{1,12}")
 DAILY_ID = re.compile(r"\d{4}-\d{2}-\d{2}")
 # What the document holds at its top, and what each must be.
@@ -116,16 +108,11 @@ SECURITY_HEADERS = {
 }
 
 args = None
+logins = None  # the SharedLogin of the users file in use
 lock = threading.Lock()  # state.json, history/ and daily/
 changed = threading.Condition(lock)  # a write has landed
 presence_lock = threading.Lock()  # its own, so a heartbeat never waits on /state or wakes a long-poll
 presence = {}  # user -> {device: when it last said it's in use, by steady_clock()}
-auth_cache = {}  # sha256(user:password) -> (user, expires, users-file mtime)
-fail_lock = threading.Lock()
-fail_settled = threading.Condition(fail_lock)  # a login being checked has been settled
-failures = {}  # client address -> (monotonic time, user name tried) of its recent wrong logins
-checking = {}  # client address -> how many of its logins are being checked right now
-devices = None  # DeviceTokens, made on first use: see device_tokens()
 
 
 class Unreadable(Exception):
@@ -133,80 +120,192 @@ class Unreadable(Exception):
     answer looks like "everything was deleted", and a device would merge that in and write it."""
 
 
-def users_mtime():
-    try:
-        return os.stat(args.users).st_mtime
-    except OSError:
-        return 0
+# ---- login ---------------------------------------------------------------------------------
 
+# >>> xrn shared login, sha256 d9a75f11cf2257b0d5dab2130898b3c85242ae61455e340052b343e774ced20c >>>
+# This block is one for every xrn server. Its master is shared/xrn_login.py in the home-server repo:
+# change it there, then run shared/login-sync, which writes it here and puts its SHA-256 on the line
+# above. A block edited here fails this repo's tests.
+#
+# What no guess can reach (a login cookie, a device token) is looked at before the count of wrong
+# logins and never touches it. A password is the one thing worth guessing, so only that is counted,
+# and the same wrong one once: see SharedLogin.reserve_guess.
+import base64
+import fcntl
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import os
+import re
+import sys
+import threading
+import time
+from typing import NamedTuple
 
-def basic_login(header):
-    """(user, password) from `Authorization: Basic ...`, or None."""
-    if not header or not header.startswith("Basic "):
-        return None
-    try:
-        user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
-    except Exception:
-        return None
-    return user, password
-
-
-def cached_login(header):
-    """The user name for a password already found right (the auth cache), else None: no check."""
-    login = basic_login(header)
-    if not login:
-        return None
-    hit = auth_cache.get(hashlib.sha256(f"{login[0]}:{login[1]}".encode()).hexdigest())
-    return hit[0] if hit and hit[1] > time.time() and hit[2] == users_mtime() else None
-
-
-def check_login(header):
-    """The user name for a valid `Authorization: Basic ...`, else None."""
-    login = basic_login(header)
-    if not login:
-        return None
-    user, password = login
-    if not USER_NAME.fullmatch(user):  # it names a folder here
-        return None
-    key = hashlib.sha256(f"{user}:{password}".encode()).hexdigest()
-    mtime = users_mtime()
-    hit = auth_cache.get(key)
-    if hit and hit[1] > time.time() and hit[2] == mtime:
-        return hit[0]
-    import bcrypt  # only needed once someone logs in
-
-    try:
-        checked, spare = False, None
-        with open(args.users, encoding="utf-8") as f:
-            for line in f:
-                name, _, hashed = line.strip().partition(":")
-                spare = hashed or spare
-                if name == user and hashed:
-                    checked = True
-                    if bcrypt.checkpw(password.encode(), hashed.encode()):
-                        now = time.time()
-                        if len(auth_cache) > 1000:  # passwords changed often: forget the stale ones
-                            for k in [k for k, v in auth_cache.items() if v[1] <= now or v[2] != mtime]:
-                                del auth_cache[k]
-                        auth_cache[key] = (user, now + AUTH_CACHE_S, mtime)
-                        return user
-        if not checked and spare:
-            # A name that isn't there takes as long as a wrong password for one that is, or
-            # the time an answer takes says which names exist. The result is never used.
-            bcrypt.checkpw(password.encode(), spare.encode())
-    except (OSError, ValueError):
-        pass
-    return None
-
-
-# ---- device logins ----------------------------------------------------------------------------
-# The same block is in every xrn sync server that reads the shared users file.
-
+AUTH_CACHE_S = 600  # a password found right needs no bcrypt (~0.3s on a phone) this long after it was last sent
+FAIL_DELAY_S = 2  # how long a wrong login waits for its answer, as Radicale does
+MAX_HELD = 8  # wrong logins made to wait at once, each a thread; any more are answered at once
+FAIL_LIMIT = 10  # wrong logins from one address within FAIL_WINDOW_S, then 429 until they age out
+FAIL_WINDOW_S = 15 * 60
+SESSION_S = 30 * 86400
+USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # it names a folder in most servers
 DEVICE_TOKEN = re.compile(r"xrndev_([0-9a-f]{8})_([A-Za-z0-9_-]{43})")
-DEVICE_USER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DEVICE_HASH = re.compile(r"[0-9a-f]{64}")
 DEVICE_SEEN_S = 600  # when a device was last here is written down at most this often
 DEVICE_SPARE = "0" * 64  # what a token whose id isn't listed is held against, so it takes as long
+
+
+def client_address(handler):
+    """Who a wrong login is counted for. Behind the local proxy (Funnel) that's the last
+    X-Forwarded-For hop, the one the proxy added: anything before it came from the caller, who could
+    make up a new address for every guess. Only trusted from a loopback peer, for the same reason."""
+    peer = handler.client_address[0]
+    forwarded = (handler.headers.get_all("X-Forwarded-For") or [""])[-1].split(",")[-1].strip()
+    return guesser(forwarded if forwarded and peer in ("127.0.0.1", "::1") else peer)
+
+
+def guesser(addr):
+    """An IPv4 address as it is, an IPv6 one as its /64: a line comes with at least that many, so
+    counted one by one its owner had a new address for every guess."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if ip.version == 4:
+        return addr
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return f"{ipaddress.IPv6Address(int(ip) >> 64 << 64)}/64"
+
+
+def basic_login(header):
+    """(user, password) from `Authorization: Basic ...`, or (None, None)."""
+    if not header or not header.startswith("Basic "):
+        return None, None
+    try:
+        user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except ValueError:  # also a bad base64 or UTF-8
+        return None, None
+    return user, password
+
+
+def file_stamp(path):
+    """Which version of a file this is, or None with no file: read again only when this changes."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return "unreadable", e.errno
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def read_object(path):
+    """The JSON object a file holds, {} with no file. OSError or ValueError when it can't be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except RecursionError as e:
+        raise ValueError("nested too deep") from e
+    if not isinstance(doc, dict):
+        raise ValueError("not a JSON object")
+    return doc
+
+
+def replace_object(path, doc):
+    """Writes a JSON object whole to a new file, which then takes the old one's place."""
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        os.unlink(tmp)
+        raise
+
+
+def load_session_key(path):
+    """The key that signs login cookies: random, made by whichever server starts first beside the
+    users file, so each server that reads that file takes the others' cookies."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as f:
+            f.write(os.urandom(32))
+    for _ in range(50):  # another server may be writing it this very moment
+        with open(path, "rb") as f:
+            key = f.read()
+        if len(key) >= 32:
+            return key
+        time.sleep(0.1)
+    raise SystemExit(f"{path} is too short to sign with")
+
+
+class SignedOut:
+    """The cookies signed out on any server that shares the users file: signed-out.json beside it,
+    {SHA-256 of the cookie: when it would have run out}. Every server refuses what it lists."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.seen = None  # the file_stamp [listed] was read at
+        self.said = None  # the fault last written to the log: a line for each, not for each request
+        self.listed = {}
+
+    def read(self):
+        doc = read_object(self.path)
+        return {k: v for k, v in doc.items() if isinstance(v, (int, float))}
+
+    def complain(self, now, e):
+        if self.said != (now, str(e)):
+            self.said = (now, str(e))
+            sys.stderr.write(f"{self.path} can't be read, so the sign-outs read before it hold: {e}\n")
+
+    def hashes(self):
+        """The list as the file has it now, so a sign-out on another server counts here from the
+        next request. One that can't be read keeps the last list: the safe side here."""
+        now = file_stamp(self.path)
+        with self.lock:
+            if now != self.seen:
+                try:
+                    self.listed = self.read()
+                    self.seen = now
+                except ValueError as e:
+                    self.seen = now
+                    self.complain(now, e)
+                except OSError as e:  # the machine's trouble, not the file's: tried again next time
+                    self.complain(now, e)
+            return self.listed
+
+    def add(self, entries):
+        """Puts {sha256: when it runs out} on the list, dropping what has run out. Under a lock on
+        signed-out.json.lock, and the file read again inside it, so two servers signing out at once
+        both keep theirs."""
+        lock = os.open(f"{self.path}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                listed = self.read()
+            except (OSError, ValueError) as e:
+                with self.lock:
+                    self.complain(file_stamp(self.path), e)
+                    listed = self.listed
+            now = time.time()
+            kept = {k: v for k, v in {**listed, **entries}.items() if v >= now}  # run out: refused anyway
+            replace_object(self.path, kept)
+            with self.lock:
+                self.seen, self.listed = file_stamp(self.path), kept
+        finally:
+            os.close(lock)  # and with it the flock
 
 
 class DeviceTokens:
@@ -226,82 +325,76 @@ class DeviceTokens:
     each was last used here goes to device-seen/<service>.json beside it, at most every
     DEVICE_SEEN_S, never on every request."""
 
-    def __init__(self, users_path, service):
+    def __init__(self, users_path, service, old_names=()):
         folder = os.path.dirname(os.path.abspath(users_path))
         self.path = os.path.join(folder, "device-tokens.json")
         self.seen_path = os.path.join(folder, "device-seen", f"{service}.json")
         self.users_path = users_path
-        self.service = service
+        self.names = {service, *old_names}  # a token naming any of them signs in here
         self.lock = threading.Lock()
-        self.stamps = None  # the two files' (inode, mtime, size) [tokens] was read from
+        self.stamps = None  # the two files' stamps [tokens] was read at
+        self.fault = None  # why the file couldn't be read then
         self.tokens = {}  # id -> entry, of users the users file lists
         self.seen = None  # id -> unix seconds, as device-seen/<service>.json has them
 
-    @staticmethod
-    def stamp(path):
-        try:
-            st = os.stat(path)
-            return st.st_ino, st.st_mtime_ns, st.st_size
-        except FileNotFoundError:
-            return None
-        except OSError as e:
-            return "unreadable", e.errno
+    def read(self):
+        listed = read_object(self.path).get("tokens")
+        if not isinstance(listed, list):
+            raise ValueError("not a list of tokens")
+        with open(self.users_path, encoding="utf-8") as f:
+            users = {name for name, _, hashed in (line.strip().partition(":") for line in f) if hashed}
+        tokens = {}
+        for t in listed:
+            if not isinstance(t, dict):
+                continue
+            token_id, user, services, digest = t.get("id"), t.get("user"), t.get("services"), t.get("sha256")
+            if (isinstance(token_id, str) and isinstance(digest, str) and DEVICE_HASH.fullmatch(digest)
+                    and isinstance(user, str) and USER_NAME.fullmatch(user) and user in users
+                    and isinstance(services, list)):
+                device = t.get("device")
+                tokens[token_id] = {"user": user, "sha256": digest,
+                                    "services": {s for s in services if isinstance(s, str)},
+                                    "device": device if isinstance(device, str) else ""}
+        return tokens
 
     def current(self):
         """The tokens as the files say now, read again only when one of them has changed."""
-        stamps = (self.stamp(self.path), self.stamp(self.users_path))
+        stamps = (file_stamp(self.path), file_stamp(self.users_path))
         with self.lock:
             if stamps == self.stamps:
                 return self.tokens
-        tokens = {}
+            said = self.fault
+        tokens, fault = {}, None
         if stamps[0] is not None:
             try:
-                with open(self.path, encoding="utf-8") as f:
-                    doc = json.load(f)
-                listed = doc.get("tokens") if isinstance(doc, dict) else None
-                if not isinstance(listed, list):
-                    raise ValueError("not a list of tokens")
-                users = set()
-                with open(self.users_path, encoding="utf-8") as f:
-                    for line in f:
-                        name, _, hashed = line.strip().partition(":")
-                        if hashed:
-                            users.add(name)
-                for t in listed:
-                    if not isinstance(t, dict):
-                        continue
-                    token_id, user, services, digest = t.get("id"), t.get("user"), t.get("services"), t.get("sha256")
-                    if (isinstance(token_id, str) and isinstance(digest, str) and DEVICE_HASH.fullmatch(digest)
-                            and isinstance(user, str) and DEVICE_USER.fullmatch(user) and user in users
-                            and isinstance(services, list)):
-                        tokens[token_id] = {"user": user, "sha256": digest,
-                                            "services": {s for s in services if isinstance(s, str)}}
-            except (OSError, ValueError, RecursionError) as e:  # ValueError: also bad UTF-8
-                sys.stderr.write(f"{self.path} can't be read, so no device token signs in: {e}\n")
-                tokens = {}
+                tokens = self.read()
+            except (OSError, ValueError) as e:
+                fault = f"{self.path} can't be read, so no device token signs in: {e}"
+                if isinstance(e, OSError):  # the machine's trouble, not the file's: tried again next time
+                    stamps = None
+                if stamps or fault != said:  # a line for each, not for each request
+                    sys.stderr.write(fault + "\n")
         with self.lock:
-            self.stamps, self.tokens = stamps, tokens
+            self.stamps, self.tokens, self.fault = stamps, tokens, fault
         return tokens
 
     def check(self, header):
-        """(user, False) for a device token that signs in here; (None, True) for a right one that
-        is for other services only; (None, False) for anything else: no device token, or a wrong
-        or revoked one."""
-        if not header or not header.startswith("Bearer "):
-            return None, False
-        m = DEVICE_TOKEN.fullmatch(header[7:].strip())
+        """(user, device, False) for a device token that signs in here, [device] the name it was made
+        for, "" for none; (None, None, True) for a right one that is for other services only;
+        (None, None, False) for anything else: no device token, or a wrong or revoked one."""
+        m = DEVICE_TOKEN.fullmatch(header[7:].strip()) if header.startswith("Bearer ") else None
         if not m:
-            return None, False
+            return None, None, False
         token_id, secret = m.groups()
         entry = self.current().get(token_id)
         right = hmac.compare_digest(hashlib.sha256(secret.encode()).hexdigest(),
                                     entry["sha256"] if entry else DEVICE_SPARE)
         if not (entry and right):
-            return None, False
-        if self.service not in entry["services"]:
-            return None, True
+            return None, None, False
+        if not self.names & entry["services"]:
+            return None, None, True
         self.note(token_id)
-        return entry["user"], False
+        return entry["user"], entry["device"], False
 
     def note(self, token_id):
         """Writes down that [token_id] was here now, if it last was DEVICE_SEEN_S ago or more."""
@@ -309,10 +402,8 @@ class DeviceTokens:
         with self.lock:
             if self.seen is None:
                 try:
-                    with open(self.seen_path, encoding="utf-8") as f:
-                        doc = json.load(f)
-                    self.seen = {k: v for k, v in doc.items() if isinstance(v, int)} if isinstance(doc, dict) else {}
-                except (OSError, ValueError, RecursionError):
+                    self.seen = {k: v for k, v in read_object(self.seen_path).items() if isinstance(v, int)}
+                except (OSError, ValueError):
                     self.seen = {}
             if now - self.seen.get(token_id, 0) < DEVICE_SEEN_S:
                 return
@@ -321,43 +412,378 @@ class DeviceTokens:
             self.seen[token_id] = now
             try:
                 os.makedirs(os.path.dirname(self.seen_path), mode=0o700, exist_ok=True)
-                tmp = f"{self.seen_path}.{os.getpid()}.tmp"
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(self.seen, f, separators=(",", ":"))
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, self.seen_path)
+                replace_object(self.seen_path, self.seen)
             except OSError as e:  # the login counts all the same
                 sys.stderr.write(f"{self.seen_path} not written: {e}\n")
 
 
-def device_tokens():
-    """The device logins beside the users file in use."""
-    global devices
-    if devices is None or devices.users_path != args.users:
-        devices = DeviceTokens(args.users, "xrnmail")
-    return devices
+class LoginAnswer(NamedTuple):
+    """What SharedLogin.check found: a user, or what to answer in place of what was asked for."""
+    user: str | None = None
+    device: str | None = None  # the name a device token was made for ("" when it has none), None for any other login
+    code: int = 200
+    text: str = ""
+    headers: dict | None = None
 
 
-def client_address(handler):
-    """Who a wrong login is counted for. Behind the local proxy (Funnel) that's the last
-    X-Forwarded-For hop, the one the proxy added: anything before it came from the caller, who
-    could make up a new address for every guess. The header is only trusted from a loopback peer,
-    for the same reason. An IPv6 address counts as its /64: a line comes with at least that many,
-    so counted one by one its owner had a new address for every guess and never reached the limit."""
-    peer = handler.client_address[0]
-    forwarded = handler.headers.get("X-Forwarded-For")
-    addr = forwarded.split(",")[-1].strip() if forwarded and peer in ("127.0.0.1", "::1") else peer
-    try:
-        ip = ipaddress.ip_address(addr)
-    except ValueError:
-        return addr
-    if ip.version == 4:
-        return addr
-    if ip.ipv4_mapped:
-        return str(ip.ipv4_mapped)
-    return f"{ipaddress.IPv6Address(int(ip) >> 64 << 64)}/64"
+class SharedLogin:
+    """Who a request is from. [users_path] is the htpasswd file (bcrypt) the servers share; the
+    cookies' key, their sign-outs and the device tokens lie beside it.
+
+    service        what device-tokens.json calls this server; [old_names]: what it did before
+    tokens_beside  the users file device-tokens.json lies beside and whose users it names, if another
+    realm          what a browser's own password box says, the service unless given
+    cookie         the login cookie's name, or None for a server no page signs in to
+    client_header  the header a page sends with the cookie, which another site's page can't"""
+
+    def __init__(self, users_path, service, *, old_names=(), tokens_beside=None, realm=None,
+                 cookie="xrn_session", client_header="X-Xrn-Client"):
+        folder = os.path.dirname(users_path)
+        self.users_path = users_path
+        self.service = service
+        self.realm = realm or service
+        self.cookie = cookie
+        self.client_header = client_header
+        self.devices = DeviceTokens(tokens_beside or users_path, service, old_names)
+        if cookie:
+            self.session_key = load_session_key(os.path.join(folder, "session.key"))
+            self.signed_out = SignedOut(os.path.join(folder, "signed-out.json"))
+        self.secret = os.urandom(32)  # what login_key is made with, this process's only
+        self.fail_lock = threading.Lock()
+        self.fail_settled = threading.Condition(self.fail_lock)  # a password being checked has been settled
+        self.cache = {}  # login_key of a right password -> (user, users-file stamp, {address: until when})
+        self.failures = {}  # address -> {login_key: (when, user name tried, users-file stamp)}, its recent wrong logins
+        self.checking = {}  # address -> [login_key] of its logins being checked right now
+        self.looked = {}  # address -> {login_key looked up with no place left: when}; see remembered()
+        self.held = threading.BoundedSemaphore(MAX_HELD)
+        self.said = None  # the users file's fault last written to the log
+
+    # ---- who it is
+
+    def check(self, handler, cookie_alone=False, also=None):
+        """The LoginAnswer for the request a BaseHTTPRequestHandler is answering.
+
+        cookie_alone  the cookie counts without the client's header: only for a GET that a browser
+                      makes by itself, for a picture or a page
+        also          a server's own kind of token: given the Authorization header, it answers
+                      (user, None), (None, the text of a 403) or (None, None)"""
+        header = handler.headers.get("Authorization")
+        page = bool(self.cookie) and (cookie_alone or bool(handler.headers.get(self.client_header)))
+        # A page has a sign-in form of its own: a challenge would pop up the browser's box.
+        challenge = None if page else {"WWW-Authenticate": f'Basic realm="{self.realm}"'}
+        required = LoginAnswer(code=401, text="login required", headers=challenge)
+        if not header and page:
+            user = self.check_session(handler.headers.get("Cookie"))
+            fault = None if user else self.users()[1]
+            return LoginAnswer(user) if user else self.unsure() if fault else required
+        addr = client_address(handler)
+        if not header:  # it guessed nothing, so it isn't held
+            return self.too_many(addr) if self.locked_out(addr) else required
+
+        if header.startswith("Bearer "):
+            # Before the count: a token's 256-bit secret is out of any guesser's reach, so a right
+            # one is never refused for the wrong logins others sent from its address (one app with an
+            # old password locked out every device at home), and it settles nothing either.
+            user, device, elsewhere = self.devices.check(header)
+            if elsewhere:  # its secret was right: a 401 would say that it's wrong
+                return LoginAnswer(code=403, text=f"this device's login doesn't reach {self.service}")
+            if not user and also:
+                user, outside = also(header)
+                if outside:
+                    return LoginAnswer(code=403, text=outside)
+            if user:
+                return LoginAnswer(user, device)
+            if header.startswith("Bearer xrndev_") and self.devices.fault:
+                self.hold()
+                return self.unsure()
+
+        name, password = basic_login(header)
+        key = self.login_key(name, header if name is None else password)
+        user, way = self.reserve_guess(addr, name, key)
+        if user:
+            return LoginAnswer(user)
+        if way != "check":  # said and held alike whether the password was right or not
+            self.hold()
+            return self.too_many(addr) if way == "full" else required
+        right, fault, stamp = None, None, None
+        try:
+            stamp = file_stamp(self.users_path)
+            users, fault = self.users()
+            if not fault:
+                right = name is not None and self.check_password(users, name, password)
+        finally:
+            self.settle_guess(addr, name, right, key, stamp)
+        if right:
+            return LoginAnswer(name)
+        self.hold()
+        return self.unsure() if fault else required
+
+    def too_many(self, addr):
+        return LoginAnswer(code=429, text="too many wrong passwords; try again later",
+                           headers={"Retry-After": str(self.retry_after(addr))})
+
+    @staticmethod
+    def unsure():
+        """For a login that can't be checked: it may be right, and a 401 has a device drop it."""
+        return LoginAnswer(code=503, text="logins can't be checked here now; yours may be right")
+
+    def hold(self):
+        """Holds the answer to a wrong login FAIL_DELAY_S, to slow a guesser down. Each is a thread,
+        so past MAX_HELD they are answered at once, and the count is what stops a guesser."""
+        if self.held.acquire(blocking=False):
+            try:
+                time.sleep(FAIL_DELAY_S)
+            finally:
+                self.held.release()
+
+    # ---- passwords
+
+    def users(self):
+        """([(name, bcrypt hash)], None), or ([], why) when the users file can't say."""
+        found, fault = [], None
+        try:
+            with open(self.users_path, encoding="utf-8") as f:
+                lines = [line.strip().partition(":") for line in f]
+            found = [(name, hashed) for name, _, hashed in lines if hashed]
+            if not found:
+                fault = f"{self.users_path} names no one"
+        except (OSError, ValueError) as e:  # ValueError: bad UTF-8
+            fault = f"{self.users_path} can't be read: {e}"
+        if fault and fault != self.said:  # a line for each, not for each request
+            sys.stderr.write(f"no login can be checked: {fault}\n")
+        self.said = fault
+        return found, fault
+
+    def login_key(self, name, password):
+        """What a login is remembered by, right or wrong ([name] None: no password, but a whole
+        header): keyed, so no one can try passwords against it elsewhere."""
+        return hmac.digest(self.secret, repr((name, password)).encode(), "sha256")
+
+    @staticmethod
+    def check_password(users, name, password):
+        """Whether [password] is [name]'s, by bcrypt."""
+        import bcrypt  # only needed once someone logs in
+
+        if not USER_NAME.fullmatch(name):
+            return False
+        mine = [hashed for user, hashed in users if user == name]
+        # A name that isn't there takes as long as a wrong password for one that is, or the time an
+        # answer takes says which names exist. What the spare hash says is never used.
+        for hashed in mine or [users[-1][1]]:
+            try:
+                if bcrypt.checkpw(password.encode(), hashed.encode()) and mine:
+                    return True
+            except ValueError:  # longer than bcrypt takes, or a line that holds no bcrypt hash
+                pass
+        return False
+
+    # ---- the count of wrong passwords
+
+    def recent_failures(self, addr, now):
+        """This address's wrong logins within FAIL_WINDOW_S; older ones are forgotten. Under fail_lock."""
+        recent = {k: f for k, f in self.failures.get(addr, {}).items() if now - f[0] < FAIL_WINDOW_S}
+        if recent:
+            self.failures[addr] = recent
+        else:
+            self.failures.pop(addr, None)
+        return recent
+
+    def recent_looks(self, addr, now):
+        """The passwords looked up for this address with no place left (remembered). Under fail_lock."""
+        recent = {k: t for k, t in self.looked.get(addr, {}).items() if now - t < FAIL_WINDOW_S}
+        if recent:
+            self.looked[addr] = recent
+        else:
+            self.looked.pop(addr, None)
+        return recent
+
+    def locked_out(self, addr):
+        """Whether this address has used up its wrong logins for now."""
+        with self.fail_lock:
+            return len(self.recent_failures(addr, time.monotonic())) >= FAIL_LIMIT
+
+    def retry_after(self, addr):
+        """Seconds until the oldest of this address's wrong logins ages out."""
+        with self.fail_lock:
+            now = time.monotonic()
+            recent = self.recent_failures(addr, now)
+            oldest = min((when for when, _, _ in recent.values()), default=now - FAIL_WINDOW_S)
+            return max(1, math.ceil(FAIL_WINDOW_S - (now - oldest)))
+
+    def remembered(self, addr, key, place, now, today):
+        """The user of a password already found right, which needs no guess, or None. Under fail_lock.
+        [today]: the users file's stamp, which it was found right at if it is to count.
+
+        With a place left any address may use what the last check found. With none (a lockout, or
+        every place taken), a look here would answer a guesser at the speed of a hash, where bcrypt
+        and the count allow ten tries. So then a password counts as known only at an address it was
+        found right at, and only until FAIL_LIMIT different ones have been looked up there: a
+        device goes on syncing while an app beside it repeats an old password, and a guesser
+        behind the same address gets ten more tries in 15 minutes, not thousands."""
+        looks = self.recent_looks(addr, now)
+        user, stamp, until = self.cache.get(key, (None, None, {}))
+        known = {a: t for a, t in until.items() if t > now and stamp == today}
+        if user and not known:
+            del self.cache[key]
+        if known and (place or (addr in known and len(looks) < FAIL_LIMIT)):
+            self.cache[key] = (user, stamp, {**known, addr: now + AUTH_CACHE_S})
+            return user
+        if not place and len(looks) < FAIL_LIMIT:
+            self.looked.setdefault(addr, {}).setdefault(key, now)
+        return None
+
+    def reserve_guess(self, addr, name, key):
+        """What to do with a login that has to be right to get in: (user, None) when its password
+        was found right before, and otherwise (None, one of these).
+
+        "check"  check it: it holds a place in the address's count until settle_guess. Counted only
+                 afterwards, guesses sent at once all passed the limit while the first were still
+                 in bcrypt. Being checked isn't being wrong, though: a login that finds no place
+                 waits for one to be settled rather than being turned away, so two devices signing
+                 in at once never lock each other out.
+        "again"  this very login was wrong here within FAIL_WINDOW_S, and the users file hasn't
+                 changed since: refused as it was then, neither checked nor counted again. That is
+                 an app still sending the password from before a change, every minute and for days,
+                 not someone guessing. Counted each time, it locked out every device beside it;
+                 checked each time, it kept the phone at bcrypt. Only this address's own are known:
+                 elsewhere the quicker answer would tell a guesser what someone else has tried.
+        "full"   the address has used up its wrong logins."""
+        with self.fail_settled:
+            now = time.monotonic()
+            if len(self.failures) > 10000 or len(self.looked) > 10000:  # a flood from many addresses
+                for a in list(self.failures):
+                    self.recent_failures(a, now)
+                for a in list(self.looked):
+                    self.recent_looks(a, now)
+            while True:
+                now = time.monotonic()
+                today = file_stamp(self.users_path)
+                wrong, checking = self.recent_failures(addr, now), self.checking.get(addr, [])
+                full = len(wrong) >= FAIL_LIMIT
+                place = len(wrong) + len(checking) < FAIL_LIMIT
+                user, way = None, "full" if full else "check"
+                if key in wrong and wrong[key][2] == today:
+                    way = "full" if full else "again"
+                else:
+                    if name is not None:  # a token is never remembered, so looking for one tells nothing
+                        user = self.remembered(addr, key, place, now, today)
+                    if user:
+                        way = None
+                    elif not full and (key in checking or not place):
+                        self.fail_settled.wait(1)
+                        continue
+                if way == "check":
+                    self.checking[addr] = [*checking, key]
+                if way != "full":  # it may have waited, and been looked up as it did
+                    looks = self.looked.get(addr, {})
+                    if looks.pop(key, None) and not looks:
+                        del self.looked[addr]
+                return user, way
+
+    def settle_guess(self, addr, name, right, key, stamp):
+        """A login reserve_guess had checked is [right], or wrong: that counts against the address,
+        once for each login, from when it was first wrong, under the name it tried. A right one
+        clears that name's mistakes from this address, and no one else's: a device signing in
+        mustn't give a guesser behind the same address its guesses back. Either is remembered with
+        the users file's [stamp] from before the check. None, a check that broke, settles nothing."""
+        name = (name or "")[:64]
+        if not stamp or stamp[0] == "unreadable":
+            stamp = ()  # which no file has, so it is checked again
+        with self.fail_settled:
+            checking = self.checking.get(addr, [])
+            if key in checking:
+                checking.remove(key)
+            if not checking:
+                self.checking.pop(addr, None)
+            now = time.monotonic()
+            wrong = self.recent_failures(addr, now)
+            if right is False:
+                self.failures[addr] = {**wrong, key: (wrong[key][0] if key in wrong else now, name, stamp)}
+            elif right:
+                kept = {k: f for k, f in wrong.items() if f[1] != name}
+                if kept:
+                    self.failures[addr] = kept
+                else:
+                    self.failures.pop(addr, None)
+                self.cache = {k: v for k, v in self.cache.items() if v[1] == stamp and max(v[2].values()) > now}
+                if stamp:
+                    until = self.cache[key][2] if key in self.cache else {}
+                    self.cache[key] = (name, stamp, {**until, addr: now + AUTH_CACHE_S})
+            self.fail_settled.notify_all()
+
+    # ---- the login cookie
+
+    def password_tag(self, user):
+        """A fingerprint of [user]'s hash, so a new password ends the old sessions."""
+        for name, hashed in self.users()[0]:
+            if name == user:
+                return hashlib.sha256(hashed.encode()).hexdigest()
+        return None
+
+    def session_mac(self, body, tag):
+        return hmac.new(self.session_key, f"{body}|{tag}".encode(), hashlib.sha256).hexdigest()
+
+    def make_session(self, user):
+        """A login cookie's value for [user]: who, until when, and a signature over both."""
+        who = base64.urlsafe_b64encode(user.encode()).decode().rstrip("=")
+        tag = self.password_tag(user)
+        expires = int(time.time()) + SESSION_S
+        # A cookie is made from the name, the second it runs out and the password alone, so one made
+        # in the second another was signed out would be that signed-out cookie. It runs out a second
+        # later instead, which keeps the format every server reads.
+        listed = self.signed_out.hashes()
+        while True:
+            body = f"{who}.{expires}"
+            token = f"{body}.{self.session_mac(body, tag)}"
+            if hashlib.sha256(token.encode()).hexdigest() not in listed:
+                return token
+            expires += 1
+
+    def session_token(self, cookie_header):
+        """The login cookie's value in a Cookie header, or ""."""
+        token = ""
+        for part in (cookie_header or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == self.cookie:
+                token = value
+        return token
+
+    def check_session(self, cookie_header):
+        """The user a request's login cookie names, if it's ours, unexpired, not signed out and the
+        password unchanged."""
+        token = self.session_token(cookie_header)
+        try:
+            who, expires, mac = token.split(".")
+            user = base64.urlsafe_b64decode(who + "=" * (-len(who) % 4)).decode("utf-8")
+            if int(expires) < time.time():
+                return None
+        except ValueError:  # also a bad base64 or UTF-8
+            return None
+        if not USER_NAME.fullmatch(user) or hashlib.sha256(token.encode()).hexdigest() in self.signed_out.hashes():
+            return None
+        tag = self.password_tag(user)
+        if tag is None or not hmac.compare_digest(self.session_mac(f"{who}.{expires}", tag).encode(), mac.encode()):
+            return None
+        return user
+
+    def end_session(self, cookie_header):
+        """Signs out the session a request's cookie carries, on every server that takes it, until it
+        would have run out anyway. The user it was, or None when it was no session of ours."""
+        user = self.check_session(cookie_header)
+        if not user:
+            return None
+        token = self.session_token(cookie_header)
+        try:
+            self.signed_out.add({hashlib.sha256(token.encode()).hexdigest(): int(token.split(".")[1])})
+        except OSError as e:
+            sys.stderr.write(f"sign-out not kept: {e!r}\n")
+        return user
+
+    def session_cookie(self, value, max_age):
+        """The Set-Cookie that signs a browser in, or out with "" and 0. Path=/: the servers share a
+        host, and a sign-in."""
+        return f"{self.cookie}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+# <<< xrn shared login <<<
 
 
 def from_another_site(headers):
@@ -382,74 +808,6 @@ def from_another_site(headers):
 def host_key(host):
     """A host as Origin and Host both write it: lower case, without the default port."""
     return host.strip().lower().removesuffix(":443").removesuffix(":80")
-
-
-def recent_failures(addr, now):
-    """This address's wrong logins within FAIL_WINDOW_S; older ones are forgotten. Under fail_lock."""
-    recent = [f for f in failures.get(addr, ()) if now - f[0] < FAIL_WINDOW_S]
-    if recent:
-        failures[addr] = recent
-    else:
-        failures.pop(addr, None)
-    return recent
-
-
-def locked_out(addr):
-    """Whether this address has used up its wrong logins for now."""
-    with fail_lock:
-        return len(recent_failures(addr, time.monotonic())) >= FAIL_LIMIT
-
-
-def retry_after(addr):
-    """Seconds until this address's oldest wrong login ages out, so a device waits that long and
-    no longer."""
-    with fail_lock:
-        now = time.monotonic()
-        recent = recent_failures(addr, now)
-        return max(1, math.ceil(FAIL_WINDOW_S - (now - recent[0][0]))) if recent else 1
-
-
-def reserve_guess(addr):
-    """Waits for a place to check a password from this address in; False once the address has
-    used up its wrong logins. A login being checked holds a place until settle_guess: counted only
-    afterwards, guesses sent side by side all passed the check while the first were still in
-    bcrypt. It isn't a wrong login, though: one that finds no place waits for it to be settled
-    rather than being turned away, so two devices signing in at once never lock each other out."""
-    with fail_settled:
-        now = time.monotonic()
-        if len(failures) > 10000:  # a flood from many addresses: forget the stale ones
-            for a in [a for a, fs in failures.items() if now - fs[-1][0] >= FAIL_WINDOW_S]:
-                del failures[a]
-        while True:
-            wrong = len(recent_failures(addr, time.monotonic()))
-            if wrong >= FAIL_LIMIT:
-                return False
-            if wrong + checking.get(addr, 0) < FAIL_LIMIT:
-                checking[addr] = checking.get(addr, 0) + 1
-                return True
-            fail_settled.wait(1)
-
-
-def settle_guess(addr, name, right):
-    """A login reserve_guess let through has been checked. A wrong one counts against the address,
-    under the name it tried. A right one clears that name's mistakes from this address, and no one
-    else's: a device logging in mustn't give a guesser behind the same address its guesses back.
-    None, a password already found right (cached_login) or a check that broke, settles nothing."""
-    with fail_settled:
-        left = checking.get(addr, 1) - 1
-        if left > 0:
-            checking[addr] = left
-        else:
-            checking.pop(addr, None)
-        if right is False:
-            failures.setdefault(addr, []).append((time.monotonic(), name[:64]))
-        elif right:
-            kept = [f for f in failures.get(addr, ()) if f[1] != name[:64]]
-            if kept:
-                failures[addr] = kept
-            else:
-                failures.pop(addr, None)
-        fail_settled.notify_all()
 
 
 def user_dir(user, *parts):
@@ -730,40 +1088,10 @@ class Handler(BaseHTTPRequestHandler):
         return out
 
     def login(self):
-        addr = client_address(self)
-        header = self.headers.get("Authorization")
-        if not (reserve_guess(addr) if header else not locked_out(addr)):
-            if header:
-                time.sleep(FAIL_DELAY_S)
-            self.send(429, "too many wrong passwords; try again later",
-                      headers={"Retry-After": str(retry_after(addr))})
-            return None
-        right, elsewhere = None, False
-        try:
-            # A password already found right is a session, not a login, and settles nothing: a
-            # device sending it with every sync would clear the count for its whole address, so a
-            # guesser behind the same one never ran out of guesses. Nor does a device token, which
-            # is never a password; a wrong one counts as a wrong password does.
-            user = cached_login(header)
-            if not user:
-                user = check_login(header)
-                right = user is not None
-            if not user:
-                user, elsewhere = device_tokens().check(header)
-                right = None if user or elsewhere else False
-        finally:
-            if header:
-                settle_guess(addr, (basic_login(header) or ("",))[0], right)
-        if elsewhere:
-            # Its secret was right, so it guessed nothing; a 401 would say the token is wrong.
-            self.send(403, "this device's login doesn't reach xrnmail")
-            return None
-        if not user:
-            if header:  # a request with none guessed nothing, and needn't hold a thread for it
-                time.sleep(FAIL_DELAY_S)
-            self.send(401, "login required", headers={"WWW-Authenticate": 'Basic realm="xrnmail"'})
-            return None
-        return user
+        found = logins.check(self)
+        if not found.user:
+            self.send(found.code, found.text, headers=found.headers)
+        return found.user
 
     def do_GET(self):
         path, query = self.route()
@@ -941,7 +1269,7 @@ class Server(ThreadingHTTPServer):
 
 
 def main():
-    global args
+    global args, logins
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=5243)
@@ -951,6 +1279,7 @@ def main():
     args.data = os.path.expanduser(args.data)
     args.users = os.path.expanduser(args.users)
     os.umask(0o077)  # the documents name who the owner writes to; no one else on the machine reads them
+    logins = SharedLogin(args.users, "xrnmail", cookie=None)
     srv = Server((args.host, args.port), Handler)
     sys.stderr.write(f"xrnmail-sync on http://{args.host}:{args.port}, data in {args.data}\n")
     srv.serve_forever()
