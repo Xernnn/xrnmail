@@ -249,7 +249,7 @@ export class FakeGmail {
     const { plain, move = true, uidplus = true, condstore = true, token } = this.options
     return [
       'IMAP4rev1', 'NAMESPACE', 'IDLE', 'SPECIAL-USE',
-      ...(uidplus ? ['UIDPLUS'] : []), ...(condstore ? ['CONDSTORE'] : []), ...(move ? ['MOVE'] : []),
+      ...(uidplus ? ['UIDPLUS'] : []), ...(condstore ? ['ENABLE', 'CONDSTORE'] : []), ...(move ? ['MOVE'] : []),
       ...(plain ? [] : ['X-GM-EXT-1']), ...(token ? ['AUTH=XOAUTH2', 'SASL-IR'] : [])
     ].join(' ')
   }

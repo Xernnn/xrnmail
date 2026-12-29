@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
+type Answered = (details: { url: string; responseHeaders?: Record<string, string[]> }, callback: (answer: { cancel?: boolean }) => void) => void
 type Listener = (details: { url: string; resourceType: string; webContentsId?: number }, callback: (answer: { cancel?: boolean }) => void) => void
 const requests = vi.hoisted(() => {
   let release = (): void => undefined
   const held = new Promise<void>((resolve) => (release = resolve))
-  return { listener: null as Listener | null, proxy: null as Electron.ProxyConfig | null, held, release: () => release() }
+  return { listener: null as Listener | null, answered: null as Answered | null, proxy: null as Electron.ProxyConfig | null, held, release: () => release() }
 })
 
 vi.mock('electron', () => ({
@@ -14,7 +15,10 @@ vi.mock('electron', () => ({
   shell: { openExternal: async () => undefined },
   session: {
     defaultSession: {
-      webRequest: { onBeforeRequest: (_filter: unknown, listener: Listener) => void (requests.listener = listener) },
+      webRequest: {
+        onBeforeRequest: (_filter: unknown, listener: Listener) => void (requests.listener = listener),
+        onHeadersReceived: (_filter: unknown, listener: Answered) => void (requests.answered = listener)
+      },
       // Held until the first test has seen what's let through before the proxy is in place.
       setProxy: async (config: Electron.ProxyConfig) => {
         await requests.held
@@ -122,5 +126,23 @@ describe('pictures in mail', () => {
       expect(await let_through(5, 'image', url), url).toBe(false)
     }
     allowImages(own, false)
+  })
+})
+
+// A few lines of SVG can ask for a shape a million times over, and drawing it held the window still.
+describe('what a picture turns out to be', () => {
+  const kept = (responseHeaders?: Record<string, string[]>): boolean => {
+    let answer: boolean | undefined
+    requests.answered?.({ url: 'https://pictures.example/logo', responseHeaders }, ({ cancel }) => (answer = !cancel))
+    return answer === true
+  }
+
+  it('may be any but an SVG, however its type is written', () => {
+    expect(kept({ 'content-type': ['image/png'] })).toBe(true)
+    expect(kept({ 'Content-Length': ['12'] })).toBe(true)
+    expect(kept()).toBe(true)
+    expect(kept({ 'content-type': ['image/svg+xml'] })).toBe(false)
+    expect(kept({ 'Content-Type': ['Image/SVG+XML; charset=utf-8'] })).toBe(false)
+    expect(kept({ 'content-type': ['image/png', 'image/svg+xml'] })).toBe(false)
   })
 })

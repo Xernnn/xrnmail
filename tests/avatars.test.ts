@@ -191,6 +191,50 @@ function made(photos: Record<string, Picture | 'fail'>, logos: Record<string, Pi
   return { asked, photo: (address) => pick(`photo:${address}`, photos), logo: (domain) => pick(`logo:${domain}`, logos) }
 }
 
+/** Copies of copies: ten in each, [deep] times over. */
+const copies = (deep: number, each = 10): Buffer => Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><g id="g0"><circle r="5"/></g>' +
+  Array.from({ length: deep }, (_, i) => `<g id="g${i + 1}">${`<use xlink:href="#g${i}"/>`.repeat(each)}</g>`).join('') +
+  `</defs><use xlink:href="#g${deep}"/></svg>`
+)
+
+describe("a sender's logo", () => {
+  const logo = (inside: string, attributes = ''): Buffer => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${inside}</svg>`)
+
+  it('is shapes, gradients, words and a few repeats', () => {
+    const plain = logo('<title>Shop &amp; Co</title><defs><linearGradient id="a"><stop offset="0" stop-color="#f00"/></linearGradient><path id="p" d="M0 0h9v9z"/></defs><g fill="url(#a)"><use href="#p"/><circle r="4"/></g>')
+    expect(sniff(plain, true)).toBe('image/svg+xml')
+    expect(sniff(copies(1, 3), true)).toBe('image/svg+xml')
+  })
+
+  // 1,700 bytes of these took over fifteen seconds to draw, and each further line ten times as long.
+  it('is refused when it repeats itself without end, moves, or could be slow to draw', () => {
+    expect(sniff(copies(6), true)).toBeNull()
+    for (const inside of [
+      '<animate attributeName="x" dur="1s" repeatCount="indefinite"/>', '<style>@keyframes a{}</style>', '<pattern id="a"/>', '<mask id="a"/>',
+      '<filter id="a"/>', '<g style="filter:blur(9px)"/>', '<g style="f\\69lter:blur(9px)"/>', '<g style="f&#105;lter:blur(9px)"/>',
+      '<image href="data:image/png;base64,AAAA"/>', '<foreignObject/>', '<script/>', '<s:use href="#a"/>', '<u\u001b(Bse href="#a"/>'
+    ]) expect(sniff(logo(inside, 'xmlns:s="http://www.w3.org/2000/svg"'), true), inside).toBeNull()
+    expect(sniff(Buffer.from('<!DOCTYPE svg [<!ENTITY a "">]><svg></svg>'), true)).toBeNull()
+  })
+
+  it('kept from before they were checked is let go of, and looked up again', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'faces-'))
+    const file = `${'a'.repeat(32)}.svg`
+    writeFileSync(join(dir, file), copies(6))
+    writeFileSync(join(dir, 'index.json'), JSON.stringify({
+      'p:news@shop.example': { at: 0, until: 9 * DAY, file: null, type: null }, 'd:shop.example': { at: 0, until: 9 * DAY, file, type: 'image/svg+xml' }
+    }))
+    const sources = made({}, { 'shop.example': png })
+    const avatars = new Avatars({ dir, sources, now: () => DAY })
+    expect(avatars.faces(['news@shop.example'], true)['news@shop.example']).toBeNull()
+    await avatars.idle()
+    expect(avatars.faces(['news@shop.example'], true)['news@shop.example']?.url).toMatch(/^data:image\/png/)
+    expect(readdirSync(dir)).not.toContain(file)
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
 const png: Picture = { type: 'image/png', bytes: PNG }
 const svg: Picture = { type: 'image/svg+xml', bytes: SVG }
 const DAY = 86_400_000

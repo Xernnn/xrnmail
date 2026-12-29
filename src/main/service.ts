@@ -34,7 +34,7 @@ import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, threadOf, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
 import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store, StoredMail, MailWithFiles } from './store'
-import { syncAccount, type Ruled } from './sync'
+import { syncAccount, type Looked, type Ruled } from './sync'
 import { heldAsNew, inInbox, namesSender, screening, wasSent } from './screener'
 import { Refused, type MailWriter, type Moved } from './writer'
 import { batchSettings, identity as checkedIdentity, profile, MOST_LISTED, summarySettings, texts } from './checks'
@@ -265,8 +265,6 @@ const pictureType = (bytes: Buffer): string | null => {
   return type && INLINE_PICTURES.includes(type) ? type : null
 }
 
-/** Work nobody waits for. It can outlive the store when the app quits, and that's harmless: what
- *  was unfinished is still queued and carries on next time. */
 /** A message that went while its files were being fetched. */
 class Gone extends Error {
   constructor() {
@@ -274,6 +272,15 @@ class Gone extends Error {
   }
 }
 
+/** A message that's here whole and whose files can't be read out of it. */
+class Unreadable extends Error {
+  constructor() {
+    super("That message's files couldn't be read.")
+  }
+}
+
+/** Work nobody waits for. It can outlive the store when the app quits, and that's harmless: what
+ *  was unfinished is still queued and carries on next time. */
 export const background = (work: Promise<unknown>): void => void work.catch(() => undefined)
 
 const clamp = (value: number, low: number, high: number): number =>
@@ -518,6 +525,8 @@ export class MailService {
   private rewatches = new Map<string, { losses: number; timer: NodeJS.Timeout | null }>()
   /** Something arrived, or a sync was asked for, during a sync, too late for it to have seen. */
   private syncAgain = new Set<string>()
+  /** Each account's folders as its last passes left them (sync.ts). */
+  private looked = new Map<string, Map<string, Looked>>()
   /** Each account's pass under way, by its connection, and those cut short because the network changed. */
   private passing = new Map<string, MailSource>()
   private readonly cut = new WeakSet<MailSource>()
@@ -1007,6 +1016,7 @@ export class MailService {
     this.store.deleteMeta(`folders:${email}`)
     this.tokens.delete(email)
     this.notes.delete(email)
+    this.looked.delete(email)
     this.store.wipeAccount(email)
     for (const draft of this.store.forgetAccount(email)) {
       this.deps.files.clear(draft)
@@ -1229,6 +1239,8 @@ export class MailService {
     /** Who sent new mail, held or not. */
     const senders: string[] = []
     const blocked: number[] = []
+    const looked = this.looked.get(email) ?? new Map<string, Looked>()
+    this.looked.set(email, looked)
     let source: MailSource | null = null
     const started = performance.now()
     try {
@@ -1249,6 +1261,7 @@ export class MailService {
           this.deps.changed()
         },
         busy: (box) => this.store.busyUids(email, box),
+        looked,
         stopped: removed,
         sort: (mail) => sortMail(mail, own, focusRules.get(mail.from.address.toLowerCase()) ?? null, knows(mail.from.address)),
         parse: this.deps.parse,
@@ -2061,7 +2074,11 @@ export class MailService {
     // Looked up again: the message can have gone, or the app be closing, since it was asked for.
     const now = this.ending ? null : this.store.fileMail(mail.id)
     if (!whole || !now || fileKey(now) !== key) throw new Gone()
-    return this.unpack(mail.id, key, whole)
+    try {
+      return await this.unpack(mail.id, key, whole)
+    } catch {
+      throw new Unreadable()
+    }
   }
 
   /** After a pass: files of mail that's gone are let go, and those of mail that came before files
@@ -2096,7 +2113,9 @@ export class MailService {
         try {
           await work
         } catch (e) {
-          if (!(e instanceof TooBig || e instanceof Gone)) return // the connection went: the next pass goes on
+          // It came whole and can't be read: fetching it again, every ten minutes, wouldn't change that.
+          if (e instanceof Unreadable) this.ahead.set(mail.id, Infinity)
+          else if (!(e instanceof TooBig || e instanceof Gone)) return // the connection went: the next pass goes on
         } finally {
           this.coming.delete(key)
         }

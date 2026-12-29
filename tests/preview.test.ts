@@ -95,6 +95,21 @@ describe('previews', () => {
     quick((n) => '${'.repeat(n), makeSnippet, 100_000)
   })
 
+  // A cell that said it took a hundred million columns had the app fill its memory laying them out,
+  // and a wide cell had every line after it padded to its width.
+  it('takes no more over a table for what its cells claim, or for how wide one is', () => {
+    const took = (html: string): number => least((it) => makeSnippet('', it), html)
+    const claims = (spans: string): string => `<table>${`<tr><td${spans}>Hello</td></tr>`.repeat(3)}</table>`
+    expect(took(claims(' colspan="3000" rowspan="3000"'))).toBeLessThan(took(claims('')) * 10 + 25)
+    const wide = (cell: string): string => `<table><tr><td>${cell}</td><td>b</td></tr>${'<tr><td>a</td><td>b</td></tr>'.repeat(3000)}</table>`
+    expect(took(wide('w'.repeat(20_000)))).toBeLessThan(took(wide('w')) * 5 + 25)
+  })
+
+  it('reads a table cell by cell, its words apart', () => {
+    expect(makeSnippet('', '<table><tr><th>Item</th><th>Price</th></tr><tr><td>Tea</td><td>$3</td></tr></table>')).toBe('Item Price Tea $3')
+    expect(makeSnippet('', '<table><tr><td>Your order<br>is on its way</td><td>It comes<br>on Tuesday</td></tr></table>')).toBe('Your order is on its way It comes on Tuesday')
+  })
+
   // A plain part that's really the HTML source, as some senders' software writes it, showed its tags.
   it('reads a plain part that is really HTML as HTML, or the HTML part when there is one', () => {
     expect(makeSnippet('<!doctype html><html><body><p>Your code is 4821.<br />It works for ten minutes.</p><!-- footer --></body></html>'))

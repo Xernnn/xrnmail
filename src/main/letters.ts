@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { MessageDetails, MessageView, SenderWarning } from '@shared/types'
-import { senderWarnings, type ParsedMail } from './parse'
+import { senderWarnings, type ParsedMail, type WholeAttachment } from './parse'
 import type { MessageDetail } from './store'
 
 /**
@@ -118,7 +118,14 @@ export class Letters {
   private readonly failed = new Map<string, string>()
   private next = -1
 
-  constructor(private readonly parse: (source: Buffer) => Promise<ParsedMail>) {}
+  /** [parse] and [filesOf] read on the thread mail is read on: a file is a stranger's, and as large as
+   *  a whole message, so reading it here could hold every window still. */
+  constructor(private readonly parse: (source: Buffer) => Promise<ParsedMail>, private readonly filesOf: (source: Buffer) => Promise<WholeAttachment[]>) {}
+
+  /** The files in it, whole. */
+  files(letter: Letter): Promise<WholeAttachment[]> {
+    return this.filesOf(letter.source)
+  }
 
   /** Reads a file and parses it. Only a plain file is read, never a pipe or a device, and only one
    *  no bigger than a message can be. */

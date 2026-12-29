@@ -3192,7 +3192,14 @@ test('a draft opened just after it changed opens with its newest words, and keep
   run = await launch()
   const { page } = run
   await signIn(run)
-  const id = await page.evaluate(async () => (await window.mail.startDraft({ kind: 'new', to: 'ada@example.com', subject: 'Changing draft' })).id)
+  // Saved with words in it, as the composer does: only that tells the list.
+  const id = await page.evaluate(async () => {
+    const draft = await window.mail.startDraft({ kind: 'new', to: 'ada@example.com', subject: 'Changing draft' })
+    await window.mail.saveDraft(draft.id, {
+      account: 'me@example.com', from: '', to: 'ada@example.com', cc: '', bcc: '', subject: 'Changing draft', quote: null, text: 'First words', html: 'First words'
+    })
+    return draft.id
+  })
   await page.getByRole('button', { name: /^Drafts/ }).click()
   await expect(page.getByText('Changing draft')).toBeVisible()
   // Changed, and opened at once: the list hasn't heard of the change yet.

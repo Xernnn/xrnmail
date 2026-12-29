@@ -42,6 +42,32 @@ describe('pictures that report an open', () => {
     expect(Date.now() - started).toBeLessThan(2000)
   })
 
+  // These two kept the window still for seventeen seconds: four thousand characters were
+  // read again from each "url(" that never closes.
+  it('reads a style made of addresses that never end in one pass too', () => {
+    const started = Date.now()
+    cleanCss('url('.repeat(475_000))
+    cleanCss('a:hover{' + 'url("'.repeat(300_000) + '}')
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  it('finds the addresses the pattern it replaced found, however a style is written', () => {
+    const pattern = /url\(\s{0,20}(["']?)([^"')]{0,4096})\1\s{0,20}\)/gi
+    const pieces = ['url(', 'URL(', ' ', '\n', ' '.repeat(12), '"', "'", ')', 'https://mandrillapp.com/track/open.php', 'https://cdn.example/a.png', 'a', ';', 'x'.repeat(2000)]
+    let seed = 1
+    const next = (below: number): number => (seed = (seed * 48271) % 2147483647) % below
+    for (let i = 0; i < 20_000; i++) {
+      const css = Array.from({ length: next(14) }, () => pieces[next(pieces.length)]).join('')
+      let removed = 0
+      const expected = css.replace(pattern, (whole, _quote, address: string) => {
+        if (!TRACKER.test(address)) return whole
+        removed++
+        return 'none'
+      })
+      expect(cleanCss(css), css).toEqual({ css: expected, removed })
+    }
+  })
+
   it('knows the services by their open-tracking addresses alone', () => {
     expect(TRACKER.test('https://t.hubspotemail.net/e2t/to/VWxyz123/abc')).toBe(true)
     expect(TRACKER.test('https://hs-1234567.f.hubspotemail.net/hub/1234567/hubfs/spring/banner.png')).toBe(false)

@@ -88,6 +88,12 @@ export async function lockDownNetwork(options: { localPictures?: boolean; addres
       void pictureMayBeFetched(details.url, addresses).then((ok) => callback({ cancel: !ok }), () => callback({ cancel: true }))
     }
   )
+  // An SVG can take the window minutes to draw (svg.ts). What a picture is, only its answer says.
+  web.webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'], types: ['image'] }, (details, callback) => {
+    const dev = devServerUrl()
+    const types = Object.entries(details.responseHeaders ?? {}).filter(([name]) => name.toLowerCase() === 'content-type')
+    callback({ cancel: !(dev && details.url.startsWith(dev)) && /svg/i.test(String(types)) })
+  })
   web.on('will-download', (event) => event.preventDefault())
   web.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   web.setPermissionCheckHandler(() => false)

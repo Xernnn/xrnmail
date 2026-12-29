@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Newspaper } from 'lucide-react'
+import { written } from '@shared/moments'
 import type { Overview, SummarySettings } from '@shared/types'
 import { clock, dayGroup } from './format'
 
@@ -24,7 +25,7 @@ export const scheduleWords = (summary: SummarySettings): string =>
 /** When a Summary landed, for a heading: "Today, 08:00", "Yesterday, 08:00", or the day. */
 export function landedWords(at: number, now = Date.now()): string {
   const group = dayGroup(at, now)
-  const day = group === 'Today' || group === 'Yesterday' ? group : new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+  const day = group === 'Today' || group === 'Yesterday' ? group : written(at, { weekday: 'short', day: 'numeric', month: 'short' })
   return `${day}, ${clock(at)}`
 }
 

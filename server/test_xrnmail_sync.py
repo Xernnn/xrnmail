@@ -191,6 +191,14 @@ class SyncServerTest(unittest.TestCase):
             self.assertEqual(self.call("PUT", "/state", raw, {"If-Match": '"0"'}, raw=True)[0], 400, raw)
         self.assertEqual(self.call("GET", "/state")[2]["ETag"], '"0"')
 
+    def test_a_name_cut_in_the_middle_of_an_emoji_is_kept_like_any_other(self):
+        """Such a document got no answer at all, and every write after it held the same name."""
+        doc = document("caf\u00e9 \U0001f600"[:-1] + "\ud83d")  # as a device sends it: "\\ud83d" in the body
+        self.assertEqual(self.put(doc, '"0"')[0], 200)
+        self.assertEqual(json.loads(self.call("GET", "/state")[1]), doc)
+        self.assertEqual(self.put(document("next@example.com"), '"1"')[0], 200)  # files the first away
+        self.assertEqual(json.loads(self.call("GET", "/versions/1")[1]), doc)
+
     def test_a_write_reports_the_hash_of_what_it_was_sent(self):
         raw = json.dumps(document("a@example.com"), separators=(",", ":")).encode()
         want = hashlib.sha256(raw).hexdigest()

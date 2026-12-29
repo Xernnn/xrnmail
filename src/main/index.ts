@@ -34,7 +34,6 @@ import { addLook, closeLook, closeLookWindows, letLooksGo, lockDownLook, lookedA
 import { KeptFiles } from './kept-files'
 import { genericUserAgent, isSafeExternalUrl, safeFileName } from './safe-url'
 import { saveFiles } from './save-files'
-import { attachmentsOf } from './parse'
 import { KeyringSecrets, MemorySecrets, type Secrets } from './secrets'
 import { SmtpSender } from './sender'
 import { background, MailService, type DomainRecords, type Login } from './service'
@@ -259,8 +258,8 @@ function mimeRunner(): Run {
 /** A message's attachment, whole: from a file opened here, or fetched for one kept here. */
 async function attachmentFor(service: MailService, id: number, index: number): Promise<{ name: string; content: Buffer }> {
   const letter = letters?.byId(id)
-  if (!letter) return service.attachment(id, index)
-  const found = (await attachmentsOf(letter.source))[index]
+  if (!letters || !letter) return service.attachment(id, index)
+  const found = (await letters.files(letter))[index]
   if (!found) throw new Error("That attachment isn't in the message.")
   return found
 }
@@ -268,7 +267,7 @@ async function attachmentFor(service: MailService, id: number, index: number): P
 /** Every one of them, from the same places. */
 async function attachmentsFor(service: MailService, id: number): Promise<{ name: string; content: Buffer }[]> {
   const letter = letters?.byId(id)
-  return letter ? attachmentsOf(letter.source) : service.attachments(id)
+  return letters && letter ? letters.files(letter) : service.attachments(id)
 }
 
 /** A message as it came, every byte: a file opened here is its own. */
@@ -603,9 +602,9 @@ function register(service: MailService, avatars: Avatars): void {
   })
   handle('replyToLetter', async (token: unknown, kind: unknown) => {
     const letter = letters?.get(text(token, 64))
-    if (!letter) throw new Error("That file isn't open any more.")
+    if (!letters || !letter) throw new Error("That file isn't open any more.")
     if (kind !== 'reply' && kind !== 'replyAll' && kind !== 'forward') throw new Error('Bad request')
-    const files = kind === 'forward' ? await attachmentsOf(letter.source) : []
+    const files = kind === 'forward' ? await letters.files(letter) : []
     const draft = service.startDraftFromFile(letterDetail(letter, ''), files, kind)
     showSolo({ kind: 'draft', id: draft.id })
   })
@@ -827,6 +826,9 @@ function createWindow(store: Store, hidden: boolean): void {
     minWidth: 720,
     minHeight: 480,
     show: false,
+    // Started in the tray, the page is told it's out of sight: otherwise, until it was first shown, it
+    // would draw and refresh as though someone were looking.
+    paintWhenInitiallyHidden: !hidden,
     autoHideMenuBar: true,
     title: 'xrnmail',
     icon: join(__dirname, '../../resources/icon.png'),
@@ -909,7 +911,7 @@ void app.whenReady().then(() => {
     vouched: (addresses) => store.passedDmarc(addresses)
   })
   const parser = new Parser(() => readMail({}))
-  letters = new Letters(parser.parse)
+  letters = new Letters(parser.parse, parser.files)
   const syncLog = new SyncLog(join(app.getPath('userData'), 'sync.log'))
   // A notice for one message opens it, and its Archive and Mark read act as the thread's own buttons
   // do, with no window needed; one for several brings the window up.

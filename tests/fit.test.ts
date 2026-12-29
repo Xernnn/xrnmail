@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitTo, SMALLEST } from '@shared/fit'
+import { fitTo, fixedHeights, SMALLEST } from '@shared/fit'
 
 describe('fitting a message to the reading pane', () => {
   it('draws mail made for a width smaller, just enough to fit, and never larger', () => {
@@ -28,5 +28,19 @@ describe('fitting a message to the reading pane', () => {
 
   it('does nothing with a frame that has no width yet', () => {
     expect(fitTo(0, 600, 1)).toEqual({ scale: 1, boxWide: false })
+  })
+})
+
+describe("a message's shares of the window's height", () => {
+  it('are pixels, wherever a length can be', () => {
+    expect(fixedHeights('min-height:100vh', 900)).toBe('min-height:900px')
+    expect(fixedHeights('height: 50.5VH !important; margin-top:-10vh', 800)).toBe('height: 404px !important; margin-top:-80px')
+    expect(fixedHeights('.hero{min-height:calc(100dvh - 40px);padding:.5svh 2vw 1lvh}', 1000)).toBe('.hero{min-height:calc(1000px - 40px);padding:5px 2vw 10px}')
+  })
+
+  it('leave names and everything else as they were', () => {
+    for (const css of ['.h-100vh{color:red}', '#a100vh{}', 'height:100%', 'width:100vw', 'height:100px', 'background:url(https://cdn.example/x100vh.png)', 'height:vh']) {
+      expect(fixedHeights(css, 900)).toBe(css)
+    }
   })
 })

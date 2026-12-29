@@ -262,6 +262,12 @@ describe('whose Authentication-Results count', () => {
       'Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=shop.example',
       'Authentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=shop.example'
     ])).toMatchObject({ proved: true, by: 'dmarc.icloud.com' })
+    // One more in a name it never uses is the sender's, whose pass counted for the server's fail.
+    expect(await read(icloud, [
+      'Authentication-Results: dmarc.icloud.com; dmarc=none header.from=shop.example',
+      'Authentication-Results: dkim-verifier.icloud.com; dkim=fail header.d=shop.example',
+      'Authentication-Results: also.icloud.com; dkim=pass header.d=shop.example'
+    ])).toMatchObject({ proved: false })
   })
 
   it('still takes a failure from the top line, which only harms the one who wrote it', async () => {

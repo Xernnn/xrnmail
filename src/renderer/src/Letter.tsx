@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { FileWarning } from 'lucide-react'
 import { keyName, keysFor } from '@shared/keys'
+import { whileShown } from '@shared/shown'
 import type { AccountView, MessageView, Settings } from '@shared/types'
 import { Confirm, Empty, type Question } from './Common'
 import { problem, setClock24 } from './format'
@@ -26,7 +27,7 @@ export function Letter({ token }: { token: string }): ReactNode {
   useEffect(() => {
     window.mail.letter(token).then(setMessage, (e: unknown) => setFailed(problem(e)))
   }, [])
-  useEffect(() => window.mail.onChanged(() => setVersion((n) => n + 1)), [])
+  useEffect(() => whileShown(document, window.mail.onChanged, () => setVersion((n) => n + 1)), [])
   useEffect(() => {
     void window.mail.accounts().then(setAccounts)
     void window.mail.settings().then(setSettings)

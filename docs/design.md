@@ -35,6 +35,9 @@ filter on `bin = 0`.
 - Threads on other servers are the hash of the first Message-ID in `References`, so a thread can span
   folders. `Store.thread` shows a message once when it's in two.
 - Servers without CONDSTORE can't say what changed, so flags are read again each pass.
+- A folder whose UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ and number of messages are what the last whole
+  look at it found hasn't changed, so a pass opens it and asks nothing more. Once an hour, after a
+  start, and for a longer window it's read in full anyway.
 - Connections are `tls` or `starttls`, and STARTTLS is required rather than tried, so a server that stops
   offering it never gets the password. Plain text isn't accepted from the form. The fake servers use a
   value that only code can set.
@@ -778,7 +781,10 @@ Each lookup tells someone something, so the rules are about when and how:
   pixels (a chosen photo, a hundred million) isn't drawn at all, since a few kilobytes of JPEG can
   say it's 60,000 pixels square and take gigabytes to decode in the main process. An
   SVG is shown only as an `<img>`, where scripts don't run and nothing loads, never placed in the
-  page. A picture that fails to draw shows initials.
+  page. It's drawn by the page all the same, which waits for it, so a logo may be made only of SVG
+  Tiny PS's shapes, gradients and words, with eight repeats (`plainLogo`): copies of copies held the
+  window still for good. Any other is refused, and the site's icon is asked for instead. A picture
+  that fails to draw shows initials.
 - **Testing.** The sources are passed in. Unit tests answer from lists, and the UI tests from files
   named in `XRNMAIL_PICTURES`; without them a test looks nothing up, so no test reaches the network.
 

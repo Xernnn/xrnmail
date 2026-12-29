@@ -728,38 +728,54 @@ test('a thread in a window of its own keeps its pictures when the main window mo
 
 // The frame was sized, darkened and wired for clicks on its load, which waits for every picture: one
 // from a host that never answered left a dark window's designed mail unseen, and its links dead.
-test('a picture that never comes leaves the message shown and working, and one that comes late fits it again', async () => {
-  const waiting = new Map<string, ServerResponse>()
-  const web: Server = createServer((request, response) => void waiting.set(request.url ?? '', response))
-  await new Promise<void>((resolve) => web.listen(0, '127.0.0.1', resolve))
-  const address = web.address()
-  const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
-  try {
-    run = await launch({ colorScheme: 'dark' })
-    const { page, gmail } = run
-    const html = `<table width="100%" bgcolor="#ffffff"><tr><td style="color:#222222"><p>Spring sale.</p>` +
-      `<img src="${base}/never.png" width="300" height="120" alt=""><img id="late" src="${base}/late.png" alt="">` +
-      `<p><a id="shop" href="https://shop.example/sale">Shop now</a></p></td></tr></table>`
-    gmail.add(rawMail({ subject: 'Spring sale', from: 'Mai Tran <mai@example.com>', html }), { arrived: earlier(3) })
-    await signIn(run)
-    await page.locator('.threads').getByText('Spring sale', { exact: true }).click()
-    const frame = page.locator('iframe.body-frame')
-    await page.frameLocator('iframe.body-frame').getByText('Shop now').waitFor()
-    await page.getByRole('button', { name: 'Show images' }).click()
-    await expect.poll(() => [...waiting.keys()].sort()).toEqual(['/late.png', '/never.png'])
-    await expect(frame).not.toHaveClass(/painting/)
-    await page.frameLocator('iframe.body-frame').locator('#shop').click()
-    await expect.poll(run.opened).toEqual(['https://shop.example/sale'])
+// On a busy computer the window's first look came before the new page did: it saw the one on its way
+// out, took that for done and stopped looking.
+for (const early of [false, true]) {
+  test(`a picture that never comes leaves the message shown and working, and one that comes late fits it again${early ? ", also when the frame's page is a while in coming" : ''}`, async () => {
+    const waiting = new Map<string, ServerResponse>()
+    const web: Server = createServer((request, response) => void waiting.set(request.url ?? '', response))
+    await new Promise<void>((resolve) => web.listen(0, '127.0.0.1', resolve))
+    const address = web.address()
+    const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
+    try {
+      run = await launch({ colorScheme: 'dark' })
+      const { page, gmail } = run
+      const html = `<table width="100%" bgcolor="#ffffff"><tr><td style="color:#222222"><p>Spring sale.</p>` +
+        `<img src="${base}/never.png" width="300" height="120" alt=""><img id="late" src="${base}/late.png" alt="">` +
+        `<p><a id="shop" href="https://shop.example/sale">Shop now</a></p></td></tr></table>`
+      gmail.add(rawMail({ subject: 'Spring sale', from: 'Mai Tran <mai@example.com>', html }), { arrived: earlier(3) })
+      await signIn(run)
+      await page.locator('.threads').getByText('Spring sale', { exact: true }).click()
+      const frame = page.locator('iframe.body-frame')
+      await page.frameLocator('iframe.body-frame').getByText('Shop now').waitFor()
+      // The frame's new page is fetched by way of the app's own process, which is kept busy.
+      if (early) {
+        await run.app.evaluate(() => {
+          const end = Date.now() + 3000
+          const work = (): void => {
+            const pause = Date.now() + 150
+            while (Date.now() < pause);
+            if (Date.now() < end) setTimeout(work, 2)
+          }
+          setTimeout(work, 0)
+        })
+      }
+      await page.getByRole('button', { name: 'Show images' }).click()
+      await expect.poll(() => [...waiting.keys()].sort()).toEqual(['/late.png', '/never.png'])
+      await expect(frame).not.toHaveClass(/painting/)
+      await page.frameLocator('iframe.body-frame').locator('#shop').click()
+      await expect.poll(run.opened).toEqual(['https://shop.example/sale'])
 
-    const height = async (): Promise<number> => (await frame.boundingBox())?.height ?? 0
-    const before = await height()
-    waiting.get('/late.png')?.writeHead(200, { 'Content-Type': 'image/png' }).end(png(400, [40, 90, 160]))
-    await expect.poll(height).toBeGreaterThan(before + 300)
-  } finally {
-    for (const response of waiting.values()) response.destroy()
-    web.close()
-  }
-})
+      const height = async (): Promise<number> => (await frame.boundingBox())?.height ?? 0
+      const before = await height()
+      waiting.get('/late.png')?.writeHead(200, { 'Content-Type': 'image/png' }).end(png(400, [40, 90, 160]))
+      await expect.poll(height).toBeGreaterThan(before + 300)
+    } finally {
+      for (const response of waiting.values()) response.destroy()
+      web.close()
+    }
+  })
+}
 
 test('a plain HTML message of paragraphs shows to its last line', async () => {
   run = await launch()

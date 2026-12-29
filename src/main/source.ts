@@ -37,6 +37,9 @@ export interface RemoteHeaders extends RemoteHeader {
 export interface MailboxInfo {
   uidValidity: string
   modseq: string | null
+  /** How many messages are in it, and the UID its next one gets; null when the server didn't say. */
+  exists: number
+  uidNext: number | null
 }
 
 export type MailboxRole = 'all' | 'inbox' | 'sent' | 'archive' | 'trash' | 'junk' | 'drafts' | 'folder'
@@ -319,7 +322,10 @@ export class ImapSource implements MailSource {
       this.done()
       throw new Error('The mailbox did not open read-only, so nothing was fetched.')
     }
-    return { uidValidity: String(opened.uidValidity), modseq: opened.highestModseq ? String(opened.highestModseq) : null }
+    return {
+      uidValidity: String(opened.uidValidity), modseq: opened.highestModseq ? String(opened.highestModseq) : null,
+      exists: opened.exists, uidNext: opened.uidNext || null
+    }
   }
 
   /** imapflow answers false when the server turns a search down, and nothing at all once the

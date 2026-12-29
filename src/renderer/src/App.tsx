@@ -10,15 +10,19 @@ import {
 import { Composer } from './Composer'
 import { Boundary, Confirm, ContextMenu, Empty, ImportantMark, Skeleton, type MenuEntry, type Question } from './Common'
 import { longTime, problem, setClock24, straightThrough } from './format'
-import { BatchStrip, DraftRow, NO_SWIPES, Row, SenderCard, Subscriptions, type Swipes } from './List'
+import { BatchStrip, DraftRow, ListRow, NO_SWIPES, SenderCard, Subscriptions, type RowActs, type Swipes } from './List'
 import { FileLook } from './Look'
 import { FolderMenu, IconButton, Popover, setLaterTimes, TimeMenu } from './Menus'
 import { CantShow, Reader, type Panel, type ReplyKind } from './Reader'
+import { useSame, useSteady } from './same'
 import { SettingsDialog, type Tab } from './Settings'
 import { follow, hintFor, keyList, keyName, keysFor, MODIFIERS, type KeyChanges, type KeyCommand, type KeySet, type Waiting } from '@shared/keys'
+import { Latest } from '@shared/latest'
 import { ruleFrom, type RuleEdit } from '@shared/rules'
+import { whileShown } from '@shared/shown'
 import { cleanSidebar, placeOf, savedAt, withoutSaved, withSaved, type SavedSearch, type SidebarChoice } from '@shared/sidebar'
 import { soloFrom } from '@shared/solo'
+import { steady, steadyRows } from '@shared/steady'
 import { COMPLETIONS } from '@shared/query'
 import { Welcome } from './Setup'
 import { landedWords, LatestSummary, ScheduleDialog, SummaryBar, SummaryNotice } from './Summary'
@@ -181,7 +185,10 @@ export function App(): ReactNode {
   const [searches, setSearches] = useState<string[]>([])
   const [searchFocus, setSearchFocus] = useState(false)
   const [searchPick, setSearchPick] = useState(-1)
-  const listAsked = useRef(0)
+  /** What the list and the reader last asked for, so a late answer about something else is left. */
+  const [asks] = useState(() => ({ list: new Latest(), thread: new Latest() }))
+  /** The list on screen is from before the window was put away, so the next one isn't waited with. */
+  const listNow = useRef(false)
   const anchor = useRef<number | null>(null)
   /** A draft on its way to the composer, which Esc can still call off. */
   const starting = useRef<{ off: boolean } | null>(null)
@@ -209,7 +216,12 @@ export function App(): ReactNode {
     setQuestion({ ...asking, answer: (yes) => { setQuestion(null); resolve(yes) } })
   }), [])
 
-  useEffect(() => window.mail.onChanged(bump), [bump])
+  // In the tray nothing is asked for: a refresh there costs as much as one that's seen, and it would
+  // mark what has just come into the open thread as read. It catches up as it's shown.
+  useEffect(() => whileShown(document, window.mail.onChanged, (missed) => {
+    listNow.current ||= missed
+    bump()
+  }), [bump])
   // A selection let go of takes its bar's menus with it.
   useEffect(() => { if (picked.size === 0) setBulkMenu(null) }, [picked.size])
   useEffect(() => {
@@ -246,10 +258,10 @@ export function App(): ReactNode {
   }, [])
 
   useEffect(() => {
-    void window.mail.accounts().then(setAccounts)
-    void window.mail.overview().then(setOverview)
-    void window.mail.drafts().then(setDrafts)
-    void window.mail.settings().then(setProfile)
+    void window.mail.accounts().then((found) => setAccounts((now) => steady<AccountView[] | null>(now, found)))
+    void window.mail.overview().then((found) => setOverview((now) => steady<Overview | null>(now, found)))
+    void window.mail.drafts().then((found) => setDrafts((now) => steady(now, found)))
+    void window.mail.settings().then((found) => setProfile((now) => steady<Settings | null>(now, found)))
   }, [version])
 
   useEffect(() => {
@@ -329,16 +341,20 @@ export function App(): ReactNode {
   // it opened, and j would have nowhere to go on from.
   const query = active.kind === 'unread' && open ? { ...active, keep: open } : active
   useEffect(() => {
+    const wanted = asks.list.ask(JSON.stringify([query, limit]))
     if (SOLO || query.kind === 'drafts' || query.kind === 'subscriptions') return setRows([])
-    const asked = ++listAsked.current
+    // Typing in the search box, and changes that come close together, are waited out while there's a list
+    // to look at. In its place a skeleton is up, once Settings have said which inbox it's for.
+    const wait = listNow.current || (rows === null && profile !== null) ? 0 : 120
+    listNow.current = false
     const timer = setTimeout(() => {
       void window.mail.list(query as ListQuery, limit).then((found) => {
-        if (asked === listAsked.current) setRows(found)
+        if (wanted()) setRows((now) => steadyRows(now, found))
       })
       const text = query.kind === 'search' ? query.text : null
       if (text === null) setUnsearched([])
-      else void window.mail.unsearched(text).then((missed) => { if (asked === listAsked.current) setUnsearched(missed) })
-    }, 120)
+      else void window.mail.unsearched(text).then((missed) => { if (wanted()) setUnsearched(missed) })
+    }, wait)
     return () => clearTimeout(timer)
   }, [JSON.stringify(query), version, reads, limit, relisted])
 
@@ -348,6 +364,7 @@ export function App(): ReactNode {
   const remember = SOLO !== null || active.kind !== 'recent'
 
   useEffect(() => {
+    const wanted = asks.thread.ask(open ? keyOf(open) : '')
     if (!open) return setMessages([])
     // A thread a search found on the server is fetched first: the one before doesn't stay on show meanwhile.
     if (messages[0]?.thread !== open.thread && rows?.some((row) => row.older && row.account === open.account && row.thread === open.thread)) setMessages([])
@@ -365,8 +382,10 @@ export function App(): ReactNode {
         }
       }
       if (SOLO && found.length === 0 && (undoingNow.current || epoch !== undoEpoch.current)) return // the read after the Undo says
-      setMessages(found)
-      setReads((n) => n + 1) // opening it read it, and the row should say so
+      // Opening it read it, or saw to its reminder, and the row should say so.
+      if (read && found.some((m) => !m.seen || m.remind?.fired)) setReads((n) => n + 1)
+      if (!wanted()) return // another thread is open by now
+      setMessages((now) => steady(now, found))
       if (SOLO) setMissing(found.length === 0)
       else if (found.length === 0) setOpen(null) // gone from the server while on screen
     })()
@@ -990,7 +1009,7 @@ export function App(): ReactNode {
     try {
       const all = await window.mail.list(query as ListQuery, WHOLE_LIST)
       setLimit(Math.max(limit, all.length + PAGE))
-      setRows(all)
+      setRows((now) => steadyRows(now, all))
       setPicked(new Set(all.map(keyOf)))
     } catch (e) {
       say(problem(e))
@@ -1199,7 +1218,26 @@ export function App(): ReactNode {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const own = useMemo(() => (accounts ?? []).flatMap((a) => [a.email, ...(profile?.identities[a.email]?.aliases ?? [])]).map((a) => a.toLowerCase()), [accounts, profile])
+  const own = useSteady((accounts ?? []).flatMap((a) => [a.email, ...(profile?.identities[a.email]?.aliases ?? [])]).map((a) => a.toLowerCase()))
+
+  // What the list's rows are drawn from beside their threads, the same from one drawing to the next.
+  const marks = useSteady((accounts ?? []).map(({ email, color }) => ({ email, color })))
+  const quick = useSteady(profile?.quickOn ? profile.quickActions : [])
+  const swipes = useSteady<Swipes>(profile?.swipes
+    ? { left: profile.swipeLeft, leftLong: profile.swipeLeftLong, right: profile.swipeRight, rightLong: profile.swipeRightLong }
+    : NO_SWIPES)
+  const rowActs = useSame<RowActs>({
+    open: (row) => setOpen({ account: row.account, thread: row.thread }),
+    pick: (row, range) => togglePick(row, list.indexOf(row), range),
+    act: (row, action, label) => void run([{ account: row.account, thread: row.thread }], action, label),
+    snooze: (row) => snoozeRow(row),
+    swiped,
+    menu: (row, x, y) => setMenu({ x, y, row }),
+    drag: (row, event) => dragged(event, row),
+    look: setLooking,
+    say
+  })
+  const today = new Date().toDateString()
 
   /** The line between list and reader, dragged: sideways beside it, up and down over it. */
   const resize = (down: PointerEvent): void => {
@@ -1285,10 +1323,6 @@ export function App(): ReactNode {
   const pickedGmail = pickedRows.length > 0 && pickedRows.every((r) => accounts.find((a) => a.email === r.account)?.labels)
   const onOther = active.kind === 'inbox' && active.focus === 'other'
   const appClass = ['app', open ? 'reading' : '', single ? 'one-pane' : '', below ? 'below' : '', lines === 0 ? 'no-preview' : '', profile?.sidebarIcons === false ? 'no-icons' : ''].join(' ')
-  const swipes: Swipes = profile?.swipes
-    ? { left: profile.swipeLeft, leftLong: profile.swipeLeftLong, right: profile.swipeRight, rightLong: profile.swipeRightLong }
-    : NO_SWIPES
-  const quick = profile?.quickOn ? profile.quickActions : []
   const emptyList = showDrafts ? shownDrafts.length === 0 : !showSubscriptions && rows !== null && rows.length === 0
   const splitAccount = active.kind === 'inbox' ? accounts.find((a) => a.email === active.account) ?? (many ? undefined : accounts[0]) : undefined
   const otherCount = splitAccount?.otherUnread ?? 0
@@ -1548,18 +1582,11 @@ export function App(): ReactNode {
                   <NewSenderHead row={row} rows={list} accept={(address) => void acceptSenders([address])} block={(address) => void blockNewSender(address, list)} />
                 )}
                 {row.older && !list[index - 1]?.older && <div className="summary-head older-head"><strong>Older</strong></div>}
-                <Row row={row} many={many} own={own} bins={bins} assistant={active.kind === 'assistant'} snoozed={active.kind === 'snoozed'} reminders={active.kind === 'reminders'}
-                  account={accounts.find((a) => a.email === row.account)}
+                <ListRow row={row} many={many} own={own} bins={bins} assistant={active.kind === 'assistant'} snoozed={active.kind === 'snoozed'} reminders={active.kind === 'reminders'}
+                  account={marks.find((a) => a.email === row.account)}
                   on={open?.account === row.account && open.thread === row.thread} picked={picked.has(keyOf(row))}
                   swipe={swipes} quick={quick} cards={profile?.attachmentCards ?? true} importance={profile?.importanceMarks ?? true}
-                  open={() => setOpen({ account: row.account, thread: row.thread })}
-                  pick={(event) => togglePick(row, index, event.shiftKey)}
-                  act={(action, label) => void run([{ account: row.account, thread: row.thread }], action, label)}
-                  snooze={() => snoozeRow(row)}
-                  swiped={(action) => swiped(row, action)}
-                  menu={(x, y) => setMenu({ x, y, row })}
-                  drag={(event) => dragged(event, row)}
-                  look={setLooking} say={say} />
+                  day={today} clock24={profile?.clock24 ?? true} does={rowActs} />
                 </Fragment>
               ))}
               {searching && unsearched.length > 0 && (
