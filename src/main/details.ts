@@ -32,12 +32,36 @@ const domainIn = (text: string): string => {
   return DOMAIN.test(domain) && domain.length <= 253 ? domain : ''
 }
 
+/** A line with its comments and quoted strings taken out, as RFC 5322 has them: a backslash takes the
+ *  next character as it is, and a comment may hold others. An address in quotes is one thing in a
+ *  comment too, brackets and all, as a server writes in the one it was handed the mail with. One left
+ *  open takes the rest of the line with it, which can only lose a pass, never make one. */
+function outside(header: string): string {
+  let kept = ''
+  let depth = 0
+  let quoted = false
+  for (let i = 0; i < header.length; i++) {
+    const c = header[i]
+    if (c === '\\') i++
+    else if (c === '"') {
+      quoted = !quoted
+      kept += depth === 0 ? ' ' : ''
+    } else if (quoted) continue
+    else if (c === '(') {
+      depth++
+      kept += ' '
+    } else if (c === ')') depth = Math.max(0, depth - 1)
+    else if (depth === 0) kept += c
+  }
+  return kept
+}
+
 /** The results in one Authentication-Results line (RFC 8601), with comments and quoted strings
  *  taken out first: a sender chooses what goes in those. */
 export function readChecks(header: string): Pick<HeaderDetails, 'checks' | 'mailedBy' | 'signedBy'> {
   const none = { checks: null, mailedBy: '', signedBy: [] }
   if (!header.trim()) return none
-  const parts = header.slice(0, 8192).replace(/"[^"]*"|\([^()]*\)/g, ' ').split(';').map((part) => part.trim())
+  const parts = outside(header.slice(0, 8192)).split(';').map((part) => part.trim())
   // The first part names the server that checked, unless it's already a result: Microsoft's lines
   // start straight with spf=.
   const first = parts[0] ?? ''
@@ -71,7 +95,7 @@ export function readChecks(header: string): Pick<HeaderDetails, 'checks' | 'mail
 /** The name a server signs an Authentication-Results line with, its authserv-id: '' for
  *  Microsoft's, which start straight with a result. */
 export function authservId(header: string): string {
-  const first = header.slice(0, 1024).replace(/"[^"]*"|\([^()]*\)/g, ' ').split(';')[0]?.trim() ?? ''
+  const first = outside(header.slice(0, 1024)).split(';')[0]?.trim() ?? ''
   return /^[a-z][\w-]*\s*=/i.test(first) ? '' : (first.split(/\s+/)[0] ?? '').toLowerCase()
 }
 
@@ -83,7 +107,9 @@ const AUTHENTICATION_READ = 8
  * which says whether an authserv-id is the account's own server's, the top line counts only if it
  * is, and so do the lines straight under it that the same server wrote under other names, as
  * iCloud writes one for each check. The first line naming another, or one already read, is where a
- * sender's own begin (RFC 8601 §5). Without [checks], the top line, whoever wrote it.
+ * sender's own begin (RFC 8601 §5). Each check is read from the first of them to speak of it: a line
+ * lower down, under a name the server didn't use, may be the sender's. Without [checks], the top
+ * line, whoever wrote it.
  */
 export function trustedChecks(lines: readonly string[], checks?: (id: string) => boolean): Pick<HeaderDetails, 'checks' | 'mailedBy' | 'signedBy'> {
   const none = { checks: null, mailedBy: '', signedBy: [] }
@@ -98,12 +124,11 @@ export function trustedChecks(lines: readonly string[], checks?: (id: string) =>
   const found = read.filter((one) => one.checks)
   const first = found[0]
   if (!first?.checks) return none
-  const pick = (method: 'spf' | 'dkim' | 'dmarc'): string => found.find((one) => one.checks?.[method])?.checks?.[method] ?? ''
-  const spf = found.find((one) => one.checks?.spf)
+  const said = (method: 'spf' | 'dkim' | 'dmarc'): (typeof found)[number] | undefined => found.find((one) => one.checks?.[method])
   return {
-    checks: { by: first.checks.by, spf: pick('spf'), dkim: found.some((one) => one.checks?.dkim === 'pass') ? 'pass' : pick('dkim'), dmarc: pick('dmarc') },
-    mailedBy: spf?.mailedBy ?? '',
-    signedBy: [...new Set(found.flatMap((one) => one.signedBy))].slice(0, 4)
+    checks: { by: first.checks.by, spf: said('spf')?.checks?.spf ?? '', dkim: said('dkim')?.checks?.dkim ?? '', dmarc: said('dmarc')?.checks?.dmarc ?? '' },
+    mailedBy: said('spf')?.mailedBy ?? '',
+    signedBy: said('dkim')?.signedBy ?? []
   }
 }
 

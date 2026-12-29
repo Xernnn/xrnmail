@@ -1129,6 +1129,7 @@ describe('a search the server turns down', () => {
     expect(landed).toHaveBeenCalledTimes(1)
     landed.mockClear()
     service.act([ref('Fresh')], { kind: 'archive' })
+    gmail.modseq++ // something changed there, so it's searched
     gmail.refuseSearch.add(gmail.allMail)
     await service.syncAll()
     expect(service.accounts()[0]?.error).toBe("Couldn't reach Gmail.")
@@ -1642,6 +1643,22 @@ describe('attachments kept on the laptop', () => {
     await eventually(() => expect(wholes()).toBe(before + 1))
     expect((await service.attachment(id, 1)).name).toBe('b.pdf')
     expect(wholes()).toBe(before + 1)
+  })
+
+  it('of a message that can\'t be read, are fetched once and not again after every pass', async () => {
+    // More headers than the parser takes, in a message too big to keep as it arrived.
+    const raw = `From: a@example.com\nSubject: Broken\n${`X-Filler: ${'x'.repeat(900)}\n`.repeat(5000)}\nwords`
+    gmail.add(raw, { arrived: past(2) })
+    gmail.add(rawMail({ subject: 'Scans', attachments: [scan('a'), scan('b')] }), { arrived: past(3) })
+    await service.syncAll()
+    // The one after it still comes in.
+    await eventually(() => expect(kept.has(fileKey(store.fileMail(idOf('Scans')) as MailWithFiles))).toBe(true))
+    const before = wholes()
+    clock += 11 * 60_000
+    gmail.add(rawMail({ subject: 'Next' }), { arrived: past(1) })
+    await service.syncAll()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    expect(wholes()).toBe(before + 1) // only the new message
   })
 
   it('go with their mail, and with their account', async () => {

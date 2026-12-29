@@ -12,6 +12,18 @@ describe('a link that says one place and goes to another', () => {
     expect(oddLink('https://xn--pypal-4ve.com/', 'paypal.com')).toEqual({ host: 'xn--pypal-4ve.com', shown: 'paypal.com' })
   })
 
+  // One zero-width space in the words, and the click opened it with no word.
+  it('is caught when its words hold characters that can\'t be seen, or wide ones', () => {
+    for (const words of ['pay\u200bpal.com', '\u2060paypal.com', 'paypal\u00ad.com', 'https://\u200epaypal.com/login', '\uff50aypal\uff0ecom']) {
+      expect(oddLink('https://evil.example/', words), escape(words)).toEqual({ host: 'evil.example', shown: 'paypal.com' })
+    }
+  })
+
+  // The name was read as escaped text it wasn't, which threw, and the click did nothing at all.
+  it('is caught when the name before an @ can\'t be read back', () => {
+    expect(oddLink('https://paypal.com%E0%A4@evil.example/', 'Sign in')).toEqual({ host: 'evil.example', shown: 'paypal.com%E0%A4' })
+  })
+
   it('is caught when the address has a name before an @', () => {
     expect(oddLink('https://paypal.com@evil.example/', 'Sign in')).toEqual({ host: 'evil.example', shown: 'paypal.com' })
     expect(oddLink('https://paypal.com:secure@evil.example/', 'https://paypal.com@evil.example/')).toEqual({ host: 'evil.example', shown: 'paypal.com' })

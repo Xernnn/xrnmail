@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { filesIn, letterDetail, letterDetails, Letters, letterView, MOST_FILE } from '@main/letters'
-import { parseMail } from '@main/parse'
+import { attachmentsOf, parseMail } from '@main/parse'
 import { soloFrom, soloKey, soloQuery } from '@shared/solo'
 
 const ME = 'me@example.com'
@@ -35,9 +35,20 @@ describe('a message opened from a file', () => {
   const read = async (lines: string[]): Promise<ReturnType<Letters['get']>> => {
     const path = join(folder, 'message.eml')
     writeFileSync(path, eml(lines))
-    const letters = new Letters(parseMail)
+    const letters = new Letters(parseMail, attachmentsOf)
     return letters.get((await letters.read(path)).token)
   }
+
+  // As large as a whole message, and a stranger's: read on the main process, it held every window still.
+  it('has its files read where its words were, off the main process', async () => {
+    const path = join(folder, 'message.eml')
+    writeFileSync(path, eml(['From: ada@example.com', 'Subject: Plan', 'Content-Disposition: attachment; filename=plan.pdf', '', '%PDF']))
+    const thread: string[] = []
+    const letters = new Letters((source) => (thread.push('words'), parseMail(source)), (source) => (thread.push('files'), attachmentsOf(source)))
+    const files = await letters.files(await letters.read(path))
+    expect(thread).toEqual(['words', 'files'])
+    expect(files.map((file) => file.name)).toEqual(['plan.pdf'])
+  })
 
   // Anyone can write an Authentication-Results line into a file: it's no server's word.
   it('is unverified whatever its lines claim, and never "from you"', async () => {
@@ -77,7 +88,7 @@ describe('a message opened from a file', () => {
   })
 
   it('is only ever a plain file no bigger than a message can be', async () => {
-    const letters = new Letters(parseMail)
+    const letters = new Letters(parseMail, attachmentsOf)
     mkdirSync(join(folder, 'folder.eml'))
     await expect(letters.read(join(folder, 'folder.eml'))).rejects.toThrow("That isn't a mail file.")
     const big = join(folder, 'big.eml')
@@ -90,7 +101,7 @@ describe('a message opened from a file', () => {
   it('is found by its token or its number below zero, until its window lets it go', async () => {
     const path = join(folder, 'a.eml')
     writeFileSync(path, eml(['From: mai@example.com', 'Subject: One', '', 'Hi']))
-    const letters = new Letters(parseMail)
+    const letters = new Letters(parseMail, attachmentsOf)
     const one = await letters.read(path)
     const two = await letters.read(path)
     expect([one.id, two.id]).toEqual([-1, -2])

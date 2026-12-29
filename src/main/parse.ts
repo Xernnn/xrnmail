@@ -1,5 +1,5 @@
 import { htmlToText } from 'html-to-text'
-import { simpleParser, type AddressObject, type Attachment } from 'mailparser'
+import { simpleParser, type AddressObject, type Attachment, type ParsedMail as ParsedSource } from 'mailparser'
 import { plainName, reorders } from '@shared/names'
 import { splitQuoted } from '@shared/quoted'
 import { authenticated } from '@shared/images'
@@ -192,12 +192,19 @@ function looksBulk(lines: readonly { key: string; line: string }[]): boolean {
     !PLAIN_MAIL.test(header('auto-submitted'))
 }
 
+/** The most of a message's HTML its preview is made from: what's new in it comes first, and Gmail
+ *  itself shows no more than 102 KB of a message. */
+const PREVIEW_HTML = 256 * 1024
+
 const PREVIEW_TEXT = {
   wordwrap: false as const,
-  limits: { maxDepth: 200, maxInputLength: MAX_HTML },
+  limits: { maxDepth: 200 },
   selectors: [
     ...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((selector) => ({ selector, options: { uppercase: false } })),
-    { selector: 'table', format: 'dataTable', options: { uppercaseHeaderCells: false } },
+    // Each cell is a line of its own. Laid out as a table instead, a cell takes as many places as its
+    // colspan and rowspan say, and every line after a wide one is padded to its width: a few bytes of
+    // a stranger's filled the memory there is.
+    ...['table', 'tr', 'td', 'th'].map((selector) => ({ selector, format: 'block', options: { leadingLineBreaks: 1, trailingLineBreaks: 1 } })),
     { selector: 'a', options: { ignoreHref: true } },
     { selector: 'img', format: 'skip' },
     { selector: 'hr', format: 'skip' }
@@ -207,10 +214,11 @@ const PREVIEW_TEXT = {
 /** A picture written into HTML, which says nothing in a preview and can be most of the HTML's length. */
 const PICTURE_DATA = /\bdata:image\/[\w.+-]{1,40};base64,[\w+/=]{200,}/gi
 
-/** What a mail's HTML says, for a preview: no shouted headings, no addresses, no picture names. */
-const readableHtml = (html: string): string => {
+/** What a mail's HTML says, for a preview: no shouted headings, no addresses, no picture names. No more
+ *  than [most] of it is read. */
+const readableHtml = (html: string, most = MAX_HTML): string => {
   try {
-    return htmlToText(html.replace(PICTURE_DATA, ''), PREVIEW_TEXT)
+    return htmlToText(html.replace(PICTURE_DATA, '').slice(0, most), PREVIEW_TEXT)
   } catch {
     return ''
   }
@@ -262,8 +270,8 @@ export function makeSnippet(text: string, html: string | null = null): string {
   const tidy = (words: string): string => withoutBrowserLine(splitQuoted(words).fresh).replace(STAND_INS, ' ').replace(NOISE, ' ')
     .replace(EMPTY_BRACKETS, ' ').replace(/\s+/g, ' ').replace(/ ([,.;:!?])/g, '$1').trim()
   // A plain part that's HTML is read as HTML: the message's own HTML part if it has one, or itself.
-  const plain = looksLikeHtml(text) ? readableHtml(html ?? text) : decoded(text)
-  const preview = tidy(plain) || (html ? tidy(readableHtml(html)) : '') || plain.replace(/\s+/g, ' ').trim()
+  const plain = looksLikeHtml(text) ? readableHtml(html ?? text, PREVIEW_HTML) : decoded(text)
+  const preview = tidy(plain) || (html ? tidy(readableHtml(html, PREVIEW_HTML)) : '') || plain.replace(/\s+/g, ' ').trim()
   return preview.slice(0, SNIPPET)
 }
 
@@ -303,10 +311,25 @@ function withPictures(html: string, parts: readonly Attachment[]): string {
   })
 }
 
+/** What the parser puts between the parts it joins into one HTML. */
+const JOINED = '<br/>\n'
+
+/** A message as the parser reads it. The parser also writes its text out as HTML with every link in it
+ *  found, which nothing here uses and which was a quarter to half the work, so it's told not to. One use is
+ *  wanted: a plain part beside the HTML, such as the footer a list adds, is written into it that way.
+ *  Left out, it's nothing between two joins or at an end, and that message is read again with it. */
+async function readParts(source: Buffer): Promise<ParsedSource> {
+  // Pictures stay as cid: links until the markup is cut, so it's only markup that's measured.
+  const options = { maxHtmlLengthToParse: MAX_HTML, keepCidLinks: true }
+  const mail = await simpleParser(source, { ...options, skipTextToHtml: true })
+  const html = typeof mail.html === 'string' ? mail.html : ''
+  const lacksPlain = html.startsWith(JOINED) || html.endsWith(JOINED) || html.includes(JOINED + JOINED)
+  return lacksPlain ? simpleParser(source, options) : mail
+}
+
 /** Anything a stranger can put in an email ends up here, so it must never throw on bad input. */
 export async function parseMail(source: Buffer): Promise<ParsedMail> {
-  // Pictures stay as cid: links until the markup is cut, so it's only markup that's measured.
-  const mail = await simpleParser(source, { maxHtmlLengthToParse: MAX_HTML, keepCidLinks: true })
+  const mail = await readParts(source)
   const markup = typeof mail.html === 'string' ? capped(mail.html, MAX_HTML) : null
   const text = (mail.text ?? '').slice(0, MAX_TEXT)
   const sender = addresses(mail.from, true)[0] ?? { name: '', address: '' }

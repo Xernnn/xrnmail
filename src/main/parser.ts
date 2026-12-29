@@ -7,7 +7,6 @@ interface Job {
   files: boolean
   resolve(answer: unknown): void
   reject(e: Error): void
-  timer: NodeJS.Timeout | null
 }
 
 /** The same work on this thread, for when there's no other. */
@@ -21,13 +20,18 @@ export const PARSE_MS = 20_000
  * Mail read on a thread of its own. The main process answers every request the windows make, and
  * reading a large newsletter there took a tenth of a second or more, so a first sync or a long
  * backfill, reading thousands, made typing and scrolling stutter. If the thread can't be started,
- * or stops, mail is read on the main process again, as it always was, so nothing is lost by it.
+ * mail is read on the main process again, as it always was, so nothing is lost by it. One that stops
+ * once it's going was stopped by the message it had, which isn't read here: it would stop the app.
  */
 export class Parser {
   private worker: Worker | null = null
   private failed = false
   private next = 0
+  /** What the thread hasn't answered, in the order it was given, which is the order it reads in: the
+   *  first is the one it's reading. */
   private readonly waiting = new Map<number, Job>()
+  /** Running out on the one it's reading. */
+  private clock: NodeJS.Timeout | null = null
 
   constructor(private readonly start: () => Worker, private readonly limit = PARSE_MS) {}
 
@@ -46,42 +50,56 @@ export class Parser {
     if (!worker) return readHere(source, files)
     const id = this.next++
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.stuck(id), this.limit)
-      timer.unref?.()
-      this.waiting.set(id, { source, files, resolve, reject, timer })
+      this.waiting.set(id, { source, files, resolve, reject })
+      if (this.waiting.size === 1) this.startClock()
       worker.postMessage({ id, source, files })
     })
   }
 
-  /** A message read for too long has the thread stuck on it, and every message after it waiting,
-   *  which held its account's sync, and everything behind that, until the app was restarted. It's
-   *  given up on, so it's kept as one that can't be read, as other failures are, and isn't tried
-   *  here on the main process, where it would hang the app. The thread goes, and what it had left
-   *  goes to a new one. */
-  private stuck(id: number): void {
-    const job = this.waiting.get(id)
-    if (!job) return
-    this.waiting.delete(id)
-    job.reject(new Error('This message took too long to read.'))
-    const worker = this.worker
-    this.worker = null
-    const left = [...this.waiting.values()]
+  /** The time a message has starts as the thread comes to it, not while others are read before it. */
+  private startClock(): void {
+    if (this.clock) clearTimeout(this.clock)
+    this.clock = null
+    if (this.waiting.size === 0) return
+    this.clock = setTimeout(() => this.stuck(), this.limit)
+    this.clock.unref?.()
+  }
+
+  /** Everything that waited, none of it waiting any more. */
+  private left(): Job[] {
+    const jobs = [...this.waiting.values()]
     this.waiting.clear()
+    this.startClock()
+    return jobs
+  }
+
+  /** A message read for too long has the thread stuck on it, and every message after it waiting,
+   *  which held its account's sync, and everything behind that, until the app was restarted. */
+  private stuck(): void {
+    const worker = this.worker
     if (worker) {
       worker.removeAllListeners()
       worker.on('error', () => undefined)
       void worker.terminate()
     }
-    for (const other of left) {
-      if (other.timer) clearTimeout(other.timer)
-      this.ask(other.source, other.files).then(other.resolve, other.reject)
-    }
+    this.giveUp('This message took too long to read.')
   }
 
-  /** Lets the thread go, at quit. */
+  /** The message the thread was stuck on, or stopped by, is kept as one that can't be read, as other
+   *  failures are, and isn't tried here on the main process, where it would hang the app, or fill the
+   *  memory there is and end it. What the thread had left goes to a new one. */
+  private giveUp(why: string): void {
+    this.worker = null
+    const [reading, ...others] = this.left()
+    reading?.reject(new Error(why))
+    for (const other of others) this.ask(other.source, other.files).then(other.resolve, other.reject)
+  }
+
+  /** Lets the thread go, at quit, and what it hadn't read with it: the store it was for is closed. */
   async close(): Promise<void> {
     const worker = this.worker
     this.failed = true
+    this.left()
     if (worker) await worker.terminate()
   }
 
@@ -97,24 +115,24 @@ export class Parser {
     }
     // It never keeps the app open by itself.
     worker.unref()
-    worker.on('message', (answer: { id: number; answer?: unknown; error?: string }) => {
+    let going = false
+    worker.on('message', (answer: { id: number; answer?: unknown; error?: string; ready?: true }) => {
+      going = true
+      if (answer.ready) return
       const job = this.waiting.get(answer.id)
       if (!job) return
       this.waiting.delete(answer.id)
-      if (job.timer) clearTimeout(job.timer)
+      this.startClock()
       if (answer.answer) job.resolve(answer.answer)
       else job.reject(new Error(answer.error ?? "This message couldn't be read."))
     })
     const lost = (): void => {
+      if (this.worker !== worker) return // told twice, as an error and as its end
+      if (going && !this.failed) return this.giveUp("This message couldn't be read.")
       this.failed = true
       this.worker = null
-      // What it hadn't answered yet is read here instead.
-      const left = [...this.waiting.values()]
-      this.waiting.clear()
-      for (const job of left) {
-        if (job.timer) clearTimeout(job.timer)
-        readHere(job.source, job.files).then(job.resolve, job.reject)
-      }
+      // It never got going, so the next one wouldn't either: what it was given is read here instead.
+      for (const job of this.left()) readHere(job.source, job.files).then(job.resolve, job.reject)
     }
     worker.on('error', lost)
     worker.on('exit', lost)

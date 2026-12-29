@@ -101,6 +101,24 @@ export function pictureSize(bytes: Buffer): { width: number; height: number } | 
   return null
 }
 
+/** What a logo may be made of: the shapes, gradients and words of SVG Tiny PS, which BIMI asks for. */
+const LOGO_PARTS = new Set([
+  'svg', 'title', 'desc', 'metadata', 'defs', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'linearGradient', 'radialGradient', 'stop', 'solidColor', 'use'
+])
+/** The most times a logo may repeat a part of itself. */
+const MOST_USES = 8
+
+/** Whether a sender's logo is drawn at once and then stands still. Copies of copies multiply: six
+ *  lines of them, 1,700 bytes, held the page still for good, each time their row was shown. Patterns,
+ *  masks and filters can be as slow, and an animation never stops. What can spell any of it another
+ *  way (an entity, a character reference, a CSS escape) isn't looked through: the logo is refused. */
+export function plainLogo(svg: string): boolean {
+  if (/<!ENTITY|&#|\\|filter|[\x00-\x08\x0b\x0c\x0e-\x1f]/i.test(svg)) return false
+  const parts = [...svg.matchAll(/<([^\s/>!?][^\s/>]*)/g)].map((m) => m[1] ?? '')
+  return parts.every((part) => LOGO_PARTS.has(part)) && parts.filter((part) => part === 'use').length <= MOST_USES
+}
+
 /** What a picture's bytes are, by their first few: a server's word for it isn't taken. SVG only
  *  where it's allowed, and only an SVG document, not markup that merely contains one. */
 export function sniff(bytes: Buffer, svg = false): PictureType | null {
@@ -113,7 +131,7 @@ export function sniff(bytes: Buffer, svg = false): PictureType | null {
   if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0) return 'image/x-icon'
   if (svg) {
     const text = bytes.subarray(0, 2048).toString('utf8').replace(/^﻿/, '')
-    if (/^\s*(<\?xml[^>]{0,200}\?>\s*)?(<!--[\s\S]{0,1000}?-->\s*)*(<!DOCTYPE svg[^>]{0,300}>\s*)?(<!--[\s\S]{0,1000}?-->\s*)*<svg[\s>]/i.test(text)) return 'image/svg+xml'
+    if (/^\s*(<\?xml[^>]{0,200}\?>\s*)?(<!--[\s\S]{0,1000}?-->\s*)*(<!DOCTYPE svg[^>]{0,300}>\s*)?(<!--[\s\S]{0,1000}?-->\s*)*<svg[\s>]/i.test(text)) return plainLogo(bytes.toString('utf8')) ? 'image/svg+xml' : null
   }
   return null
 }
@@ -376,10 +394,11 @@ export class Avatars {
     const cached = this.urls.get(entry.file)
     if (cached) return cached
     const bytes = this.read(entry.file)
-    if (!bytes) {
-      // The picture has gone from the folder: what's known of it is forgotten, so it's looked up
-      // again the next time it's wanted instead of showing initials until its month is out.
-      this.entries.delete(key)
+    if (!bytes || (entry.type === 'image/svg+xml' && !plainLogo(bytes.toString('utf8')))) {
+      // The picture has gone from the folder, or was kept before logos were checked: what's known of
+      // it is forgotten, so it's looked up again the next time it's wanted instead of showing
+      // initials until its month is out.
+      this.drop(key)
       this.saveIndex()
       return null
     }

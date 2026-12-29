@@ -5,7 +5,7 @@ import { holdOf, type BatchRules } from './batches'
 import { signInCode } from './codes'
 import { NO_DETAILS } from './details'
 import { checkedBy, MAX_SOURCE, parseMail, type ParsedMail, type Receiver } from './parse'
-import { threadOf, type MailboxRef, type MailSource, type RemoteMail } from './source'
+import { threadOf, type MailboxInfo, type MailboxRef, type MailSource, type RemoteMail } from './source'
 import { HAS_CODE, RULE_QUIET, RULE_STRAIGHT, RULE_SUMMARY, type Store, type StoredMail } from './store'
 
 const CHUNK = 40
@@ -13,6 +13,14 @@ const DAY_MS = 86_400_000
 /** SINCE compares dates in the server's zone, so the window's edge is fuzzy by up to a day either
  *  way. Mail near it is neither fetched again nor taken for deleted. */
 const EDGE_MS = 2 * DAY_MS
+/** A folder that says it hasn't changed is still read in full this often, in case it's wrong. */
+const LOOK_AGAIN_MS = 60 * 60_000
+
+/** A folder as it was when a pass last read it to the end, and the window it was read for. */
+export interface Looked extends MailboxInfo {
+  days: number
+  at: number
+}
 
 export interface SyncOptions {
   account: string
@@ -46,6 +54,9 @@ export interface SyncOptions {
   /** Which Authentication-Results the account's server wrote, and the account's addresses, so its
    *  warnings and checks come from those alone. */
   receiver?: Receiver
+  /** The account's folders as its earlier passes left them, by id. One that hasn't changed since is
+   *  opened and nothing more is asked about it. */
+  looked?: Map<string, Looked>
   /** True once the account has been removed. Asked before every folder, batch and message, so a
    *  pass that's under way stops instead of putting the mail back. */
   stopped?: () => boolean
@@ -156,6 +167,15 @@ export async function toStored(remote: RemoteMail, box: MailboxRef, gmail: boole
   return stored
 }
 
+/** Whether everything in a folder is as it was: nothing came (UIDNEXT), went (how many there are) or
+ *  was flagged (HIGHESTMODSEQ, which a server that only has CONDSTORE needn't raise when mail goes). */
+function unchanged(info: MailboxInfo, before: Looked | undefined, options: SyncOptions): boolean {
+  if (!before || info.modseq === null || info.uidNext === null || before.days !== options.backfillDays) return false
+  const since = options.now - before.at
+  return since >= 0 && since < LOOK_AGAIN_MS &&
+    before.uidValidity === info.uidValidity && before.modseq === info.modseq && before.exists === info.exists && before.uidNext === info.uidNext
+}
+
 async function syncBox(source: MailSource, store: Store, options: SyncOptions, box: MailboxRef, holdFrom: number): Promise<SyncResult> {
   const info = await source.open(box)
   const { account } = options
@@ -166,6 +186,9 @@ async function syncBox(source: MailSource, store: Store, options: SyncOptions, b
       store.wipeBox(account, box.id)
       state = null
     }
+    // Its state here goes when the account is wiped, and then there's everything to fetch.
+    if (state?.modseq === info.modseq && unchanged(info, options.looked?.get(box.id), options)) return { added: 0, changed: 0, removed: 0 }
+    options.looked?.delete(box.id)
     const since = options.now - options.backfillDays * DAY_MS
     const remoteUids = await source.uidsSince(new Date(since))
     const have = store.uids(account, box.id)
@@ -203,6 +226,8 @@ async function syncBox(source: MailSource, store: Store, options: SyncOptions, b
     }
     const removed = store.removeMissing(account, box.id, new Set(remoteUids), since + EDGE_MS)
     store.saveBoxState(account, box.id, { uidValidity: info.uidValidity, modseq: info.modseq })
+    // Anything listed that didn't come is asked for again by the next pass.
+    if (added === missing.length) options.looked?.set(box.id, { ...info, days: options.backfillDays, at: options.now })
     return { added, changed, removed }
   } finally {
     source.done()
