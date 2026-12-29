@@ -22,7 +22,42 @@ export function tinyImage(width: string | null, height: string | null, style: st
   return small(width) || small(height) || SMALL_IN_STYLE.test(css) || HIDDEN_IN_STYLE.test(css)
 }
 
-const URL_IN_CSS = /url\(\s{0,20}(["']?)([^"')]{0,4096})\1\s{0,20}\)/gi
+/** The longest address a url() is read for. */
+const LONGEST_URL = 4096
+
+/** [css] with each `url(…)` as [change] would have it, told the address inside, quoted or not: what
+ *  `/url\(\s{0,20}(["']?)([^"')]{0,4096})\1\s{0,20}\)/i` finds. By hand, as the phone's does it
+ *  (Trackers.kt): a pattern reads four thousand characters again from every "url(" that never closes,
+ *  and a style can be made of them. */
+function eachUrl(css: string, change: (whole: string, address: string) => string): string {
+  const space = (from: number): number => {
+    let at = from
+    while (at < css.length && at - from < 20 && /\s/.test(css.charAt(at))) at++
+    return at
+  }
+  const starts = /url\(/gi
+  const ends = /["')]/g
+  const out: string[] = []
+  let from = 0
+  let stop = -1
+  for (let start = starts.exec(css); start; start = starts.exec(css)) {
+    let at = space(starts.lastIndex)
+    const quote = /["']/.exec(css.charAt(at))?.[0]
+    if (quote) at++
+    // The first quote or bracket from here on, looked for again only once it's been passed.
+    if (stop < at) {
+      ends.lastIndex = at
+      stop = ends.exec(css)?.index ?? -1
+    }
+    if (stop === -1) break
+    const close = !quote ? stop : css[stop] === quote ? space(stop + 1) : -1
+    if (stop - at > LONGEST_URL || css[close] !== ')') continue
+    out.push(css.slice(from, start.index), change(css.slice(start.index, close + 1), css.slice(at, stop)))
+    from = starts.lastIndex = close + 1
+  }
+  return from === 0 ? css : out.join('') + css.slice(from)
+}
+
 const IMPORT = /@import\b[^;]{0,4096};?/gi
 /** Rules that load a picture only when something happens: the pointer over a link, a click. */
 const ON_EVENT = /:(?:hover|active|focus)/i
@@ -31,8 +66,8 @@ const ON_EVENT = /:(?:hover|active|focus)/i
  *  services, any picture a rule loads only once the pointer is over something, and @import. */
 export function cleanCss(css: string): { css: string; removed: number } {
   let removed = 0
-  const known = (text: string): string => text.replace(URL_IN_CSS, (whole, _quote: string, target: string) => {
-    if (!TRACKER.test(target)) return whole
+  const known = (text: string): string => eachUrl(text, (whole, address) => {
+    if (!TRACKER.test(address)) return whole
     removed++
     return 'none'
   })
@@ -56,7 +91,7 @@ export function cleanCss(css: string): { css: string; removed: number } {
     }
     if (ON_EVENT.test(imports.slice(Math.max(selector, i - 2000), i))) {
       out.push(imports.slice(from, i))
-      out.push(imports.slice(i, nextClose).replace(URL_IN_CSS, () => {
+      out.push(eachUrl(imports.slice(i, nextClose), () => {
         removed++
         return 'none'
       }))
