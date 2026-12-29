@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import { Ellipsis, ImageOff, Palette, ShieldCheck } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fixedHeights } from '@shared/fit'
 import { oddLink } from '@shared/links'
 import { splitQuoted } from '@shared/quoted'
@@ -204,6 +204,8 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
   const watcher = useRef<ResizeObserver | null>(null)
   /** The frame's page that's been sized, darkened and wired, so each is done once. */
   const wired = useRef<Document | null>(null)
+  /** The page the frame still had as it was given its latest one, which takes a moment to be there. */
+  const leaving = useRef<Document | null>(null)
   const [follow, asking] = useLinks()
   const { clean, removed } = useMemo(() => sanitizeToShow(html), [html])
   const hasRemote = useMemo(() => REMOTE.test(clean), [clean])
@@ -241,11 +243,17 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
     frame.current?.contentDocument?.documentElement?.classList.toggle('hide-quoted', !showQuoted)
   }, [showQuoted])
 
+  // Before the frame can have moved on: its own effects may come after that.
+  useLayoutEffect(() => {
+    leaving.current = frame.current?.contentDocument ?? null
+  }, [look])
+
   const loaded = (): void => {
     const el = frame.current
     const doc = el?.contentDocument
-    // Not the empty page a new frame starts with, nor one still being read, nor one done already.
-    if (!el || !doc || doc === wired.current || doc.URL !== 'about:srcdoc' || doc.readyState === 'loading' || !doc.body) return
+    // Not the empty page a new frame starts with, nor the one on its way out, nor one still being
+    // read, nor one done already.
+    if (!el || !doc || doc === wired.current || doc === leaving.current || doc.URL !== 'about:srcdoc' || doc.readyState === 'loading' || !doc.body) return
     wired.current = doc
     doc.documentElement.classList.toggle('hide-quoted', !showQuoted)
     /** The size it was last given, how often in a row that has only made the message taller, and whether
@@ -342,7 +350,9 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
     const check = (): void => {
       try {
         wire.current()
-        if (wired.current !== frame.current?.contentDocument && left-- > 0) next = requestAnimationFrame(check)
+        // The page on its way out doesn't count, though it was wired in its time.
+        const there = frame.current?.contentDocument
+        if ((wired.current !== there || leaving.current === there) && left-- > 0) next = requestAnimationFrame(check)
       } catch {
         // Left to the frame's load.
       }
