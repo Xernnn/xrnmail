@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify'
 import { Ellipsis, ImageOff, Palette, ShieldCheck } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { fixedHeights } from '@shared/fit'
 import { oddLink } from '@shared/links'
 import { splitQuoted } from '@shared/quoted'
 import { cleanCss, tinyImage, TRACKER } from '@shared/trackers'
@@ -25,6 +26,15 @@ const SANITIZE = {
 const tiny = (image: Element): boolean => tinyImage(image.getAttribute('width'), image.getAttribute('height'), image.getAttribute('style'))
 
 let trackers = 0
+/** While a message is cleaned to be shown, how tall the window is; 0 for one that's to be sent on as it is. */
+let windowHeight = 0
+
+/** A style's CSS, without what reports an open, and with no height that follows the frame's. */
+function restyle(css: string): string {
+  const cleaned = cleanCss(css)
+  trackers += cleaned.removed
+  return windowHeight > 0 ? fixedHeights(cleaned.css, windowHeight) : cleaned.css
+}
 
 // An image nobody can see, or from a service that exists to report opens, says when you read the
 // message and from where. Stripped here so "Show images" can't set one off, and so a reply doesn't
@@ -35,9 +45,8 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   // CSS can load a picture too: a known service's, from a style or a table cell's background.
   const style = element.getAttribute('style')
   if (style) {
-    const cleaned = cleanCss(style)
-    if (cleaned.removed > 0) element.setAttribute('style', cleaned.css)
-    trackers += cleaned.removed
+    const css = restyle(style)
+    if (css !== style) element.setAttribute('style', css)
   }
   if (TRACKER.test(element.getAttribute('background') ?? '')) {
     element.removeAttribute('background')
@@ -56,18 +65,21 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 // The same for a <style> block's CSS, which is the text inside it.
 DOMPurify.addHook('afterSanitizeElements', (node) => {
   if (node.nodeType !== 3 || node.parentNode?.nodeName !== 'STYLE') return
-  const cleaned = cleanCss(node.textContent ?? '')
-  if (cleaned.removed === 0) return
-  node.textContent = cleaned.css
-  trackers += cleaned.removed
+  const css = restyle(node.textContent ?? '')
+  if (css !== node.textContent) node.textContent = css
 })
 
 export const sanitize = (html: string): string => DOMPurify.sanitize(html, SANITIZE)
 
-function sanitizeCounting(html: string): { clean: string; removed: number } {
+/** Cleaned to be shown here, and how many trackers were in it. */
+function sanitizeToShow(html: string): { clean: string; removed: number } {
   trackers = 0
-  const clean = sanitize(html)
-  return { clean, removed: trackers }
+  windowHeight = window.innerHeight
+  try {
+    return { clean: sanitize(html), removed: trackers }
+  } finally {
+    windowHeight = 0
+  }
 }
 
 const REMOTE = /(?:src|background)\s{0,20}=\s{0,20}["']?\s{0,20}(?:https?:)?\/\/|url\(\s{0,20}["']?\s{0,20}(?:https?:)?\/\//i
@@ -91,6 +103,9 @@ const UNLOADED = `html.no-images img[src^="http"],html.no-images img[src^="//"],
 
 /** Installed fonts only: the frame may load nothing, so the app's own copy of MiSans can't reach it. */
 const FRAME_FONTS = `"MiSans Latin","MiSans","Noto Sans","Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif`
+
+/** How often in a row a message may grow with nothing but its frame having changed. */
+const MOST_GROWTHS = 5
 
 /** The frame's own margin is inside its page, so mail that makes its page the full width (most of what
  *  comes from mailing services does) isn't that margin wider than the pane. */
@@ -187,7 +202,7 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
   /** The frame's page that's been sized, darkened and wired, so each is done once. */
   const wired = useRef<Document | null>(null)
   const [follow, asking] = useLinks()
-  const { clean, removed } = useMemo(() => sanitizeCounting(html), [html])
+  const { clean, removed } = useMemo(() => sanitizeToShow(html), [html])
   const hasRemote = useMemo(() => REMOTE.test(clean), [clean])
   const hasQuote = useMemo(() => !keepQuoted && QUOTED.test(clean), [clean, keepQuoted])
   const dark = useDark()
@@ -230,9 +245,17 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
     if (!el || !doc || doc === wired.current || doc.URL !== 'about:srcdoc' || doc.readyState === 'loading' || !doc.body) return
     wired.current = doc
     doc.documentElement.classList.toggle('hide-quoted', !showQuoted)
+    /** The size it was last given, how often in a row that has only made the message taller, and whether
+     *  it's taken to be as tall as its frame, whatever that is, and a little more. */
+    let wide = 0
+    let tall = 0
+    let grew = 0
+    let follows = false
     const fit = (): void => {
       const body = doc.body
       if (!body) return
+      // Then it's measured in the height a frame starts with, or it would be taller each time.
+      if (follows) el.style.removeProperty('height')
       let scale = 1
       try {
         scale = fitDocument(doc)
@@ -240,7 +263,22 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
         // Left at its own size: it scrolls sideways, as it did.
       }
       // scrollHeight is as laid out, before the zoom draws it smaller.
-      el.style.height = `${Math.ceil(Math.max(body.scrollHeight * scale, body.getBoundingClientRect().height))}px`
+      tall = Math.ceil(Math.max(body.scrollHeight * scale, body.getBoundingClientRect().height))
+      el.style.height = `${tall}px`
+    }
+    /** The frame narrowing or widening fits the message again, and so does the message's own height
+     *  changing. One that's 100% of its frame and a line under it would go on changing for as long as
+     *  it's open, so after a few times it's left, and what's past its end is scrolled to. */
+    const resized = (): void => {
+      const [before, across] = [tall, wide]
+      wide = el.clientWidth
+      if (follows && wide === across) return
+      fit()
+      grew = wide === across && tall > before ? grew + 1 : 0
+      if (follows || grew < MOST_GROWTHS) return
+      follows = true
+      doc.documentElement.style.setProperty('overflow-y', 'auto')
+      fit()
     }
     // A picture that couldn't be fetched is a plain block of its size, as before it was asked for,
     // not a broken icon with its alt text spilling over what's round it. It's counted, and said.
@@ -269,12 +307,12 @@ function HtmlBody({ html, onPeek, images: auto, sender, trust, keepQuoted, darke
     }
     setShown(look)
     watcher.current?.disconnect()
-    // The frame narrowing or widening fits the message again, and so does its own height changing.
-    watcher.current = new ResizeObserver(fit)
+    watcher.current = new ResizeObserver(resized)
     watcher.current.observe(doc.body)
     watcher.current.observe(el)
-    const linkAt = (target: EventTarget | null): HTMLAnchorElement | null =>
-      (target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+    // An area is a link too: a part of a picture, as newsletters made in a drawing program have.
+    const linkAt = (target: EventTarget | null): HTMLAnchorElement | HTMLAreaElement | null =>
+      (target as Element | null)?.closest?.<HTMLAnchorElement | HTMLAreaElement>('a[href], area[href]') ?? null
     doc.addEventListener('click', (event) => {
       const link = linkAt(event.target)
       event.preventDefault()

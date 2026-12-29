@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { whileShown } from '@shared/shown'
 import type { Face } from '@shared/types'
 
 /**
@@ -22,8 +23,13 @@ function subscribe(listener: () => void): () => void {
   if (!started && typeof window !== 'undefined' && window.mail?.onFaces) {
     started = true
     // Something new was found: what had none is asked about again. Faces turned off or on: all is.
-    window.mail.onFaces((again) => {
-      for (const [address, face] of known) if (again || face === null) known.delete(address)
+    let all = false
+    whileShown(document, (heard) => window.mail.onFaces((again) => {
+      all ||= again
+      heard()
+    }), () => {
+      for (const [address, face] of known) if (all || face === null) known.delete(address)
+      all = false
       tell()
     })
   }

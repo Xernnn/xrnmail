@@ -826,6 +826,9 @@ function createWindow(store: Store, hidden: boolean): void {
     minWidth: 720,
     minHeight: 480,
     show: false,
+    // Started in the tray, the page is told it's out of sight: otherwise, until it was first shown, it
+    // would draw and refresh as though someone were looking.
+    paintWhenInitiallyHidden: !hidden,
     autoHideMenuBar: true,
     title: 'xrnmail',
     icon: join(__dirname, '../../resources/icon.png'),
