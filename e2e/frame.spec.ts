@@ -56,3 +56,23 @@ test('a link drawn on a part of a picture opens, as any link does', async () => 
   await image.click({ position: { x: 300, y: 100 }, force: true })
   await expect.poll(() => run.opened()).toEqual(['https://shop.example/hats'])
 })
+
+// Two thousand bytes that ask for ten million circles: drawing them held the window for as long as it
+// took, and opening the app again opened the same message.
+test('a message with an SVG that could never be drawn opens as any other does', async () => {
+  run = await launch({ size: [1400, 900] })
+  const { page, gmail } = run
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><defs><g id="g0"><circle r="5"/></g>${Array.from({ length: 7 }, (_, i) => `<g id="g${i + 1}">${`<use href="#g${i}"/>`.repeat(10)}</g>`).join('')}</defs><use href="#g7"/></svg>`
+  const address = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
+  gmail.add(rawMail({
+    subject: 'Our new logo',
+    html: `<style>.b{height:200px;background:url("${address}")}</style><p>Have a look.</p><img src="${address}" width="200" height="200" alt="Logo"><div class="b"></div><div style="height:200px;background:url('${address.replace('data', '\\64 ata')}')"></div>`
+  }), { arrived: earlier(2), thread: 77n })
+  await signIn(run)
+  await page.locator('.threads').getByText('Our new logo').click()
+  await expect(page.frameLocator('.body-frame').getByText('Have a look.')).toBeVisible()
+  const frame = page.frameLocator('.body-frame')
+  await expect(frame.locator('img')).not.toHaveAttribute('src')
+  expect(await frame.locator('.b').evaluate((el) => getComputedStyle(el).backgroundImage)).not.toContain('svg')
+  await heights(page) // the window still answers
+})

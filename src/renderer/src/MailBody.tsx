@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { fixedHeights } from '@shared/fit'
 import { oddLink } from '@shared/links'
 import { splitQuoted } from '@shared/quoted'
+import { inlineSvg, withoutSvg } from '@shared/svg'
 import { cleanCss, tinyImage, TRACKER } from '@shared/trackers'
 import { Confirm, type Question } from './Common'
 import { darkenDocument, UNLOADED_DARK } from './darken'
@@ -29,11 +30,12 @@ let trackers = 0
 /** While a message is cleaned to be shown, how tall the window is; 0 for one that's to be sent on as it is. */
 let windowHeight = 0
 
-/** A style's CSS, without what reports an open, and with no height that follows the frame's. */
+/** A style's CSS, without what reports an open or an SVG, and with no height that follows the frame's. */
 function restyle(css: string): string {
   const cleaned = cleanCss(css)
   trackers += cleaned.removed
-  return windowHeight > 0 ? fixedHeights(cleaned.css, windowHeight) : cleaned.css
+  const safe = withoutSvg(cleaned.css)
+  return windowHeight > 0 ? fixedHeights(safe, windowHeight) : safe
 }
 
 // An image nobody can see, or from a service that exists to report opens, says when you read the
@@ -57,6 +59,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   // A picture far down that loads only once it's scrolled to says how far the message was read.
   image.removeAttribute('loading')
   const src = image.getAttribute('src') ?? ''
+  if (inlineSvg(src)) return image.removeAttribute('src')
   if (!/^(?:https?:)?\/\//i.test(src) || !(tiny(image) || TRACKER.test(src))) return
   image.removeAttribute('src')
   trackers++
