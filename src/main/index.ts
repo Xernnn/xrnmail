@@ -36,13 +36,12 @@ import { genericUserAgent, isSafeExternalUrl, safeFileName } from './safe-url'
 import { saveFiles } from './save-files'
 import { KeyringSecrets, MemorySecrets, type Secrets } from './secrets'
 import { SmtpSender } from './sender'
-import { background, MailService, type DomainRecords, type Login } from './service'
+import { background, MailService, PASS_MS, type DomainRecords, type Login } from './service'
 import { ADDRESS_ATTEMPT_MS, ImapSource, ImapWatcher, type ImapConfig } from './source'
 import { Store } from './store'
 import { SyncLog } from './sync-log'
 import { ImapWriter } from './writer'
 
-const SYNC_MS = 3 * 60_000 // what's missed while the inbox is being watched, and the rest of the account
 const TICK_MS = 3_000 // also how late a message can leave after its Undo ends
 /** Coming back to the window checks for mail, unless that happened just now. */
 const FOCUS_SYNC_MS = 60_000
@@ -757,6 +756,9 @@ function loadPage(shown: BrowserWindow, query: Record<string, string> = {}): voi
 
 /** Windows that hold one thread or one draft, by which. */
 const solos = new Map<string, BrowserWindow>()
+/** Whether mail is on show in any window: not in the tray, nor put away. */
+const anyShown = (): boolean =>
+  [window, ...solos.values()].some((shown) => shown !== null && !shown.isDestroyed() && shown.isVisible() && !shown.isMinimized())
 /** More than anyone reads at once, and a bound on what a page gone wrong could open. */
 const MOST_SOLOS = 12
 /** How long a window of its own gets to keep what's typed before it's closed regardless. */
@@ -841,7 +843,7 @@ function createWindow(store: Store, hidden: boolean): void {
   addContextMenu(shown.webContents)
   shown.on('ready-to-show', () => { if (!hidden) shown.show() })
   // While the window is up, what's changed on the phone is waited for at the home server and shows
-  // at once; in the tray, it's looked for with each pass through the mail.
+  // at once; in the tray, it's looked for every three minutes.
   shown.on('show', () => mail?.holdShare('window'))
   shown.on('restore', () => mail?.holdShare('window'))
   shown.on('hide', () => mail?.releaseShare('window'))
@@ -867,11 +869,13 @@ function createWindow(store: Store, hidden: boolean): void {
     closeLookWindows()
   })
   let lastSync = Date.now()
-  shown.on('focus', () => {
+  const lookAgain = (): void => {
     if (Date.now() - lastSync < FOCUS_SYNC_MS) return
     lastSync = Date.now()
     if (mail) background(mail.syncAll())
-  })
+  }
+  // Shown counts by itself: a desktop needn't give a window that comes back the keyboard.
+  for (const back of ['show', 'restore', 'focus'] as const) shown.on(back as 'focus', lookAgain)
   loadPage(shown)
 }
 
@@ -1005,7 +1009,7 @@ void app.whenReady().then(() => {
   background(service.syncAll())
   background(service.refreshSnippets(app.getVersion()))
   service.watchAll()
-  const syncing = setInterval(() => background(service.syncAll()), SYNC_MS)
+  const syncing = setInterval(() => background(service.syncDue(!anyShown())), PASS_MS)
   const ticking = setInterval(() => background(service.tick()), TICK_MS)
   powerMonitor.on('resume', () => background(service.reconnect()))
   // A VPN reconnecting, its kill switch, another Wi-Fi: the same as waking for every connection,

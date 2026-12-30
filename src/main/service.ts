@@ -468,6 +468,11 @@ const WORTH_SHOWING = 40
 /** How long a lost watch on the inbox waits before trying again, longer each time it's lost again
  *  without having opened, and then the last each time. Syncs carry on regardless. */
 const WATCH_RETRY_MS = [2_000, 10_000, 30_000, 60_000]
+/** How often every account is read through, whatever its watch says. */
+export const PASS_MS = 3 * 60_000
+/** The same for an account whose inbox is being watched, while no window is shown: its new mail comes
+ *  by itself, and the rest (Sent, labels, folders) is read as soon as a window is. */
+export const WATCHED_PASS_MS = 15 * 60_000
 /** How long an account waits to try again after a pass that couldn't reach its server, longer each
  *  time it fails again: the network is often back within seconds of waking or of a VPN reconnecting.
  *  After the last, the three-minute passes carry on as usual. */
@@ -494,6 +499,8 @@ interface Ended {
 /** One account's watch on its inbox, from the moment it starts signing in. */
 interface Watch {
   stopped: boolean
+  /** The inbox is open and being watched. */
+  up: boolean
   watcher: MailWatcher | null
   /** A sync is due once the server has been quiet a moment. */
   settle: NodeJS.Timeout | null
@@ -1036,6 +1043,34 @@ export class MailService {
     await Promise.all([...this.emails().map((email) => this.syncOne(email)), this.sharing.check()])
   }
 
+  /** Runs on a timer, every PASS_MS. With no window shown ([hidden]) an account whose inbox is being
+   *  watched is read only every WATCHED_PASS_MS; the watch is asked each time whether it still holds,
+   *  and one that has been lost or doesn't answer leaves its account to be read now, and each time
+   *  until the inbox is watched again. What else went with each pass keeps its pace. */
+  async syncDue(hidden: boolean): Promise<void> {
+    const due = async (email: string): Promise<void> => {
+      const waits = hidden && this.readLately(email) && await this.watchHolds(email)
+      if (this.ending) return
+      if (!waits) return this.syncOne(email)
+      if (this.behind.has(email)) background(this.catchUpFiles(email))
+      await this.reportHeld()
+    }
+    await Promise.all([...this.emails().map(due), this.sharing.check()])
+  }
+
+  /** Read through within WATCHED_PASS_MS, with nothing wrong. Half a turn of the timer short of it, as
+   *  the timer isn't exact and the pass took a moment, so it's every fifth turn and not every sixth. */
+  private readLately(email: string): boolean {
+    const { syncedAt, error } = this.statusOf(email)
+    const ago = this.deps.now() - (syncedAt ?? -Infinity)
+    return !error && ago >= 0 && ago < WATCHED_PASS_MS - PASS_MS / 2
+  }
+
+  private async watchHolds(email: string): Promise<boolean> {
+    const watch = this.watchers.get(email)
+    return watch?.up === true && !watch.stopped && await watch.watcher?.holds() === true
+  }
+
   /** The person asked: a keyring they refused at first is asked for again. */
   async syncNow(): Promise<void> {
     if (this.emails().length > 0) await this.deps.secrets.readyForPerson()
@@ -1157,10 +1192,9 @@ export class MailService {
   private watch(email: string): void {
     const open = this.deps.openWatcher
     if (!open || !this.watching || this.watchers.has(email) || this.isRefused(email) || this.waitingForWeb(email)) return
-    const mine: Watch = { stopped: false, watcher: null, settle: null }
+    const mine: Watch = { stopped: false, up: false, watcher: null, settle: null }
     this.watchers.set(email, mine)
     const started = performance.now()
-    let up = false
     // Mail landing, leaving the inbox, or read or flagged elsewhere: each is a reason to look, and
     // what's said in one burst is one look.
     const changed = (): void => {
@@ -1178,7 +1212,7 @@ export class MailService {
       if (mine.stopped || !this.emails().includes(email)) return
       mine.watcher = open(this.config(email), login)
       await mine.watcher.watch(changed, () => {
-        up = true
+        mine.up = true
         if (mine.stopped) return
         // Back after being lost: the server only tells of what happens from now on, so what landed
         // meanwhile is looked for now rather than at the next pass.
@@ -1208,7 +1242,7 @@ export class MailService {
       rewatch.timer.unref?.()
     }
     const ended = (error: unknown): void => {
-      if (!mine.stopped && (up || error)) this.logFailure(email, 'watch', error, started, up)
+      if (!mine.stopped && (mine.up || error)) this.logFailure(email, 'watch', error, started, mine.up)
     }
     void run().then(() => ended(null), ended).finally(lost)
   }
@@ -2049,6 +2083,8 @@ export class MailService {
   private readonly ahead = new Map<number, number>()
   /** Accounts whose older files are being brought in. */
   private readonly catching = new Set<string>()
+  /** Accounts that had files to bring in when last looked at: there may be more. */
+  private readonly behind = new Set<string>()
 
   private keyOf(id: number): string {
     const mail = this.store.fileMail(id)
@@ -2090,7 +2126,8 @@ export class MailService {
     const all = this.store.withFiles()
     kept.sweep(all.map(fileKey))
     const wanted = all.filter((mail) => mail.account === email && this.worthAhead(mail.id, mail)).slice(0, MOST_CATCH_UP)
-    if (wanted.length === 0) return
+    if (wanted.length === 0) return void this.behind.delete(email)
+    this.behind.add(email)
     this.catching.add(email)
     let source: MailSource | null = null
     try {

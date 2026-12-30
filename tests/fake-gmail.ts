@@ -19,6 +19,8 @@ export interface FakeOptions {
   uidplus?: boolean
   /** RFC 7162. Without it there's no asking what changed. */
   condstore?: boolean
+  /** RFC 2177. False: it doesn't have it; "refused": it says it has, and answers NO. */
+  idle?: false | 'refused'
   /** No Archive folder, so the first thing archived has to make one. */
   noArchiveFolder?: boolean
   /** Takes a token instead of a password. */
@@ -116,6 +118,8 @@ export class FakeGmail {
   options: FakeOptions
   private nextThread = 1n
   private server: Server | null = null
+  /** Says nothing of what happens to connections waiting in IDLE, as when they have died unseen. */
+  deaf = false
   private idlers = new Set<Socket>()
   private sockets = new Set<Socket>()
 
@@ -238,7 +242,13 @@ export class FakeGmail {
 
   /** What's said to connections waiting in IDLE on one folder. On Gmail the inbox is All Mail here. */
   private tellIdlers(box: FakeBox, line: string): void {
+    if (this.deaf) return
     for (const socket of this.idlers) if (this.selected(socket) === box) socket.write(`${line}\r\n`)
+  }
+
+  /** Ends every connection waiting in IDLE. */
+  hangUp(): void {
+    for (const socket of this.idlers) socket.destroy()
   }
 
   private selected(socket: Socket): FakeBox {
@@ -248,7 +258,7 @@ export class FakeGmail {
   private capabilities(): string {
     const { plain, move = true, uidplus = true, condstore = true, token } = this.options
     return [
-      'IMAP4rev1', 'NAMESPACE', 'IDLE', 'SPECIAL-USE',
+      'IMAP4rev1', 'NAMESPACE', ...(this.options.idle === false ? [] : ['IDLE']), 'SPECIAL-USE',
       ...(uidplus ? ['UIDPLUS'] : []), ...(condstore ? ['ENABLE', 'CONDSTORE'] : []), ...(move ? ['MOVE'] : []),
       ...(plain ? [] : ['X-GM-EXT-1']), ...(token ? ['AUTH=XOAUTH2', 'SASL-IR'] : [])
     ].join(' ')
@@ -449,6 +459,7 @@ export class FakeGmail {
       case 'NOOP':
         return ok()
       case 'IDLE':
+        if (this.options.idle === 'refused') return void socket.write(`${tag} NO IDLE is off here\r\n`)
         ;(socket as Socket & { idleTag?: string }).idleTag = tag
         this.idlers.add(socket)
         socket.write('+ idling\r\n')

@@ -3142,6 +3142,7 @@ describe('new mail as it lands', () => {
           tell = changed
           return new Promise<void>(() => undefined)
         },
+        holds: async () => true,
         close: async () => undefined
       })
     })

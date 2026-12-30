@@ -198,14 +198,21 @@ export interface MailWatcher {
    *  changed (read or flagged elsewhere), and resolves when the connection ends. [opened] is told
    *  once the inbox is open and being watched. */
   watch(changed: () => void, opened?: () => void): Promise<void>
+  /** Whether the inbox is still being watched: the server says what happens there without being
+   *  asked, and has just answered on this very connection. One that doesn't answer is let go of. */
+  holds(): Promise<boolean>
   close(): Promise<void>
 }
 
 /** Servers drop a quiet connection after half an hour or so, so it's refreshed well before that. */
 const IDLE_REFRESH_MS = 5 * 60_000
+/** How long a watch that's asked whether it still holds has to answer. */
+export const WATCH_ANSWER_MS = 20_000
 
 export class ImapWatcher implements MailWatcher {
   private client: ImapFlow
+  /** The server turned IDLE down: imapflow asks it for news every two minutes instead. */
+  private refused = false
 
   constructor(config: ImapConfig) {
     // Waiting in IDLE is quiet by design, so the silence allowed is longer than IDLE lasts before
@@ -231,10 +238,32 @@ export class ImapWatcher implements MailWatcher {
       throw e
     }
     for (const event of ['exists', 'expunge', 'flags']) this.client.on(event, () => changed())
-    void this.client.idle().catch(() => undefined)
+    this.listen()
     opened?.()
     await ended
     if (failed) throw failed // what ended it, for the log
+  }
+
+  private listen(): void {
+    void this.client.idle().then((answer) => { if (answer === false) this.refused = true }, () => undefined)
+  }
+
+  /** A connection can die without a word (a router that forgets it, a server that goes away), and
+   *  IDLE is silent by design, so left to itself it takes up to eleven minutes to show. A NOOP breaks
+   *  the IDLE and has to be answered; the server says there too whatever it hadn't yet. IDLE is asked
+   *  for again at once: left to start by itself, it's fifteen seconds of hearing nothing. */
+  async holds(): Promise<boolean> {
+    if (this.refused || !this.client.usable || !this.client.capabilities.has('IDLE')) return false
+    let late: NodeJS.Timeout | undefined
+    const answered = await Promise.race([
+      // It fails without saying so when the connection goes meanwhile, which then can't be used.
+      this.client.noop().then(() => this.client.usable, () => false),
+      new Promise<false>((resolve) => (late = setTimeout(() => resolve(false), WATCH_ANSWER_MS)))
+    ])
+    clearTimeout(late)
+    if (answered) this.listen()
+    else this.client.close()
+    return answered
   }
 
   async close(): Promise<void> {
