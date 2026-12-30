@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { rawMail } from '../tests/fake-gmail'
-import { launch, signIn, type Running } from './app'
+import { later, launch, signIn, type Running } from './app'
 
 const earlier = (hours: number): Date => new Date(Date.now() - hours * 3_600_000)
 
@@ -108,4 +108,24 @@ test('a refresh with a read thread open asks for the list once', async () => {
   await change(run)
   await page.waitForTimeout(400)
   expect((await callsMade(run)).filter((name) => name === 'list')).toEqual(['list'])
+})
+
+test('a window shown again reads all mail at once, whether or not it is given the keyboard', async () => {
+  run = await launch({ size: [1400, 900] })
+  const { page, gmail, app } = run
+  gmail.add(rawMail({ subject: 'Lunch on Friday', text: 'Are you in?' }), { arrived: earlier(3) })
+  await signIn(run)
+  await expect(page.locator('.threads').getByText('Lunch on Friday')).toBeVisible()
+  await page.waitForTimeout(1500) // the first pass done
+  /** Every pass through an account starts with its folders. */
+  const passes = (): number => gmail.commands.filter((command) => command.startsWith('LIST')).length
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide())
+  await later(run, 2 * 60_000)
+  const before = passes()
+  await page.waitForTimeout(500)
+  expect(passes()).toBe(before)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.showInactive())
+  // Sooner than the three minutes between passes, which run on the real clock.
+  await expect.poll(passes, { timeout: 5000 }).toBeGreaterThan(before)
 })

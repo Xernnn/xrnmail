@@ -373,9 +373,10 @@ to wait for.
   what the server has. A burst of changes, like a phone marking thirty messages read, is one sync.
 - **The rest of the account** (Sent, labels, folders) is read every three minutes, on waking from
   sleep, when the network changes (a VPN reconnecting, another Wi-Fi), and when the window comes
-  back after a minute away. A watch that drops is opened again
-  after 2 seconds, then 10, 30 and every minute, and syncs once it's back; the three-minute passes
-  go on regardless, so nothing is missed meanwhile.
+  back after a minute away. In the tray that's every 15 minutes for an account whose inbox is being
+  watched. The connection is still asked every three whether it's alive, and an account whose
+  connection isn't, or whose service has no IDLE, is read every three. A watch that drops is opened
+  again after 2 seconds, then 10, 30 and every minute, and syncs once it's back.
 - **A server gone quiet** is given up on rather than waited for: 30 seconds to connect, 20 to be
   greeted, and a minute with a command out and nothing heard. The status line says it couldn't reach
   the service, and it tries again after 5 seconds, then 15, 30 and 60, and from then on with the

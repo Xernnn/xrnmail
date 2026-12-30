@@ -260,10 +260,20 @@ message that loses the label (the phone sending a draft it saved can do that) sh
 
 ## Sync
 
-Every three minutes, on waking, and when the network changes, each account connects, syncs and logs
-out. Batching means nothing
+Every three minutes (`PASS_MS`), on waking, when the network changes, and when the window comes back
+after a minute away, each account connects, syncs and logs out. Batching means nothing
 depends on being fast, so these passes are what the app relies on; watching the inbox, below, only
 brings the next one forward.
+
+With no window shown, an account whose inbox is being watched is read every 15 minutes instead
+(`WATCHED_PASS_MS`), as each pass goes through every folder for a list nobody is looking at. The timer
+still turns every three (`syncDue`), and each turn asks the watch whether it holds (below). An account
+is read on that turn when its watch is lost, doesn't answer or never opened, when its server has no
+IDLE, and when its last pass failed. The rest of what went with a pass keeps its three minutes: the
+look at the home server, older files being brought in, and the count of what's held. Snoozes,
+reminders, Send later, Undo and the batches are the tick's, every three seconds, and never were the
+passes'. What can come later is what happens outside the inbox on another device: mail sent or filed
+there, and a draft begun there, are up to 15 minutes old until a window is shown.
 
 A pass that can't reach the server is tried again after 5 seconds, then 15, 30 and 60 (`PASS_RETRY_MS`),
 and after that the three-minute passes carry on as usual. Waking from sleep is often seconds ahead of
@@ -341,8 +351,12 @@ been quiet for 750 ms first, so a burst of news is one sync. If the sync is alre
 to go again afterwards, because what changed may have missed it. The watch has its own connection, so
 a sync never interrupts its IDLE; imapflow breaks IDLE every five minutes (`maxIdleTime`) and starts
 it again, as it does after anything else on that connection. A lost connection is retried after 2
-seconds, then 10 and 30, then every minute, and the three-minute passes carry on regardless, so
-watching can fail without anything being missed. A watch that opens again after being lost asks for
+seconds, then 10 and 30, then every minute, and the account is read every three minutes meanwhile, so
+watching can fail without anything being missed. A connection can also die without a word, which IDLE
+alone takes up to eleven minutes to show. So before an account is left for longer than three minutes
+its watch has to answer a NOOP within 20 seconds (`holds`), and goes straight back into IDLE. One that
+doesn't answer is closed, which starts the tries, and its account is read there and then. A server
+without IDLE, or that turns it down, never holds. A watch that opens again after being lost asks for
 a sync at once, since IDLE only tells of what happens from then on, and takes away "Couldn't reach",
 since the server has just answered. A watch that fails partway, signed in but turned away at the inbox, closes its connection:
 left open, every minute's try added one, until the service refused the account for having too many.
@@ -972,8 +986,8 @@ The laptop's side is `src/main/shared-state.ts` (the merge, the phone's rule for
 store goes in, and what comes back out) and `shared-server.ts` (the requests). It signs in from
 Settings › Phone with the sync password, or a device login (`xrndev_…`) in the same box, sent as a
 Bearer token instead; the secret is kept in the keyring like the mail passwords. While the window is
-up it waits on the server for the phone's changes (`?wait=25`); in the tray it looks with each
-three-minute pass through the mail, and a change made here goes about two seconds later. What comes
+up it waits on the server for the phone's changes (`?wait=25`); in the tray it looks every three
+minutes, and a change made here goes about two seconds later. What comes
 back is cleaned as the same change from the page is (`checks.ts`), and moving the batch or Summary
 times moves what's waiting, as it does here. A login the server refuses (401), a device login that
 isn't for xrnmail (403) or an address that's wrong isn't tried again until the login is entered

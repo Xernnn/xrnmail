@@ -207,6 +207,7 @@ describe('a watch on the inbox that drops', () => {
           opened?.()
           await new Promise(() => undefined)
         },
+        holds: async () => true,
         close: async () => undefined
       })
     })
@@ -230,7 +231,7 @@ describe('a watch on the inbox that drops', () => {
   it('tries again after 2, 10 and 30 seconds, then every minute, while it can\'t get through', async () => {
     fakeTimers()
     let watches = 0
-    service = make({ openWatcher: () => ({ watch: async () => void watches++, close: async () => undefined }) })
+    service = make({ openWatcher: () => ({ watch: async () => void watches++, holds: async () => false, close: async () => undefined }) })
     service.watchAll()
     await eventually(() => expect(watches).toBe(1))
     for (const wait of [2_000, 10_000, 30_000, 60_000, 60_000]) {
@@ -250,6 +251,7 @@ describe('a watch on the inbox that drops', () => {
           opened?.()
           await new Promise(() => undefined)
         },
+        holds: async () => true,
         close: async () => undefined
       })
     })

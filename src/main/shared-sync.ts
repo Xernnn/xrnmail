@@ -230,11 +230,11 @@ interface Poll {
 /**
  * Sharing with the phone through the home server. Signed in once (the sync password, or a device
  * login in its place), it waits on the server for the other device's changes (a long-poll) while
- * something holds it, the window being shown; checks once with each pass through the mail
- * otherwise; and sends this laptop's own a moment after each one. Offline, changes wait here and go
- * when the server answers again; mail never waits on it. A login the server refuses (401), a device
- * login that isn't for xrnmail (403), or an address that's wrong isn't tried again by itself, as each
- * wrong login counts towards the server's lockout: it waits for the login to be entered again.
+ * something holds it, the window being shown; checks once every three minutes otherwise; and sends
+ * this laptop's own a moment after each one. Offline, changes wait here and go when the server answers
+ * again; mail never waits on it. A login the server refuses (401), a device login that isn't for
+ * xrnmail (403), or an address that's wrong isn't tried again by itself, as each wrong login counts
+ * towards the server's lockout: it waits for the login to be entered again.
  */
 export class Sharing {
   private server: SharedServer | null = null
@@ -397,7 +397,7 @@ export class Sharing {
     this.pending.unref?.()
   }
 
-  /** One sync, as each pass through the mail does, unless sharing is off, waiting for a login, or
+  /** One sync, as every three minutes, unless sharing is off, waiting for a login, or
    *  already waiting on the server for the phone's changes. */
   async check(): Promise<void> {
     const engine = this.engine
