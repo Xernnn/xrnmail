@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 type Answered = (details: { url: string; responseHeaders?: Record<string, string[]> }, callback: (answer: { cancel?: boolean }) => void) => void
@@ -6,13 +8,21 @@ type Listener = (details: { url: string; resourceType: string; webContentsId?: n
 const requests = vi.hoisted(() => {
   let release = (): void => undefined
   const held = new Promise<void>((resolve) => (release = resolve))
-  return { listener: null as Listener | null, answered: null as Answered | null, proxy: null as Electron.ProxyConfig | null, held, release: () => release() }
+  return {
+    listener: null as Listener | null, answered: null as Answered | null, proxy: null as Electron.ProxyConfig | null, held, release: () => release(),
+    /** What was asked of Electron: links handed to the system, what answers the page, and the session's own events. */
+    opened: [] as string[],
+    handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+    session: new Map<string, (event: { preventDefault(): void }) => void>(),
+    asked: null as ((contents: unknown, permission: string, callback: (yes: boolean) => void) => void) | null,
+    checked: null as (() => boolean) | null
+  }
 })
 
 vi.mock('electron', () => ({
   app: { isPackaged: true },
-  ipcMain: { handle: () => undefined },
-  shell: { openExternal: async () => undefined },
+  ipcMain: { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => void requests.handlers.set(channel, handler) },
+  shell: { openExternal: async (url: string) => void requests.opened.push(url) },
   session: {
     defaultSession: {
       webRequest: {
@@ -24,14 +34,14 @@ vi.mock('electron', () => ({
         await requests.held
         requests.proxy = config
       },
-      on: () => undefined,
-      setPermissionRequestHandler: () => undefined,
-      setPermissionCheckHandler: () => undefined
+      on: (name: string, listener: (event: { preventDefault(): void }) => void) => void requests.session.set(name, listener),
+      setPermissionRequestHandler: (handler: typeof requests.asked) => void (requests.asked = handler),
+      setPermissionCheckHandler: (handler: typeof requests.checked) => void (requests.checked = handler)
     }
   }
 }))
 
-const { allowImages, lockDownNetwork } = await import('@main/guard')
+const { allowImages, handle, handleFrom, isAppUrl, lockDownContents, lockDownNetwork } = await import('@main/guard')
 
 /** A window's page, as far as the wall needs one. */
 class Page extends EventEmitter {
@@ -144,5 +154,73 @@ describe('what a picture turns out to be', () => {
     expect(kept({ 'content-type': ['image/svg+xml'] })).toBe(false)
     expect(kept({ 'Content-Type': ['Image/SVG+XML; charset=utf-8'] })).toBe(false)
     expect(kept({ 'content-type': ['image/png', 'image/svg+xml'] })).toBe(false)
+  })
+})
+
+/** The app's own page, and what a stranger's mail could try to put in its place. */
+const APP = pathToFileURL(join(import.meta.dirname, '../src/renderer/index.html')).href
+const ELSEWHERE = ['https://evil.example/', 'file:///etc/passwd', 'about:srcdoc', 'about:blank', 'data:text/html,hi', `${APP}/../viewer.html`, '', 'not an address']
+
+// Each of these stands behind the page's own cleaning, which stops the same things first, so none of
+// them could be seen to have gone.
+describe('a window, should the page inside it be got at', () => {
+  /** Whether what's asked for was stopped. */
+  const asks = (name: string, over: Record<string, unknown>, ...args: unknown[]): boolean => {
+    const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => undefined })
+    lockDownContents(contents as unknown as Electron.WebContents)
+    let stopped = false
+    contents.emit(name, { preventDefault: () => (stopped = true), ...over }, ...args)
+    return stopped
+  }
+
+  it('never leaves the app\'s page, and hands the system only a web or mail link', () => {
+    requests.opened.length = 0
+    expect(isAppUrl(`${APP}?window=2#top`)).toBe(true)
+    expect(asks('will-navigate', {}, APP)).toBe(false)
+    for (const url of ELSEWHERE) expect(asks('will-navigate', {}, url), url).toBe(true)
+    expect(requests.opened).toEqual(['https://evil.example/'])
+  })
+
+  it('opens no other window', () => {
+    requests.opened.length = 0
+    const opener: { ask: ((details: { url: string }) => { action: string }) | null } = { ask: null }
+    lockDownContents(Object.assign(new EventEmitter(), { setWindowOpenHandler: (handler: typeof opener.ask) => void (opener.ask = handler) }) as unknown as Electron.WebContents)
+    for (const url of [APP, ...ELSEWHERE]) expect(opener.ask?.({ url }), url).toEqual({ action: 'deny' })
+    expect(requests.opened).toEqual(['https://evil.example/'])
+  })
+
+  it('lets no frame in it go anywhere, and embeds no page', () => {
+    expect(asks('will-frame-navigate', { isMainFrame: false, url: 'https://evil.example/' })).toBe(true)
+    expect(asks('will-frame-navigate', { isMainFrame: false, url: APP })).toBe(true)
+    expect(asks('will-frame-navigate', { isMainFrame: false, url: 'about:srcdoc' })).toBe(false) // a message being shown
+    expect(asks('will-attach-webview', {})).toBe(true)
+  })
+
+  it('downloads nothing and is given no permission', async () => {
+    requests.release()
+    await lockedDown
+    let stopped = false
+    requests.session.get('will-download')?.({ preventDefault: () => (stopped = true) })
+    expect(stopped).toBe(true)
+    for (const permission of ['media', 'notifications', 'clipboard-read', 'openExternal', 'fullscreen']) {
+      const answers: boolean[] = []
+      requests.asked?.(null, permission, (yes) => answers.push(yes))
+      expect(answers, permission).toEqual([false])
+    }
+    expect(requests.checked?.()).toBe(false)
+  })
+
+  it('answers nothing but the app\'s own page', () => {
+    const answered: unknown[] = []
+    handle('mail:test', (word: string) => answered.push(word))
+    handleFrom('mail:test-from', (_sender: unknown, word: string) => answered.push(word))
+    for (const channel of ['mail:test', 'mail:test-from']) {
+      const call = (senderFrame: { url: string } | null): unknown => requests.handlers.get(channel)?.({ senderFrame, sender: {} }, 'hello')
+      for (const url of ELSEWHERE) expect(() => call({ url }), url).toThrow(`Refused ${channel}`)
+      expect(() => call(null)).toThrow(`Refused ${channel}`)
+      expect(answered.splice(0)).toEqual([])
+      call({ url: APP })
+      expect(answered.splice(0)).toEqual(['hello'])
+    }
   })
 })
