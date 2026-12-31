@@ -914,7 +914,7 @@ void app.whenReady().then(() => {
     on: () => mail?.settings().faces ?? true,
     vouched: (addresses) => store.passedDmarc(addresses)
   })
-  const parser = new Parser(() => readMail({}))
+  const parser = new Parser((options) => readMail(options))
   letters = new Letters(parser.parse, parser.files)
   const syncLog = new SyncLog(join(app.getPath('userData'), 'sync.log'))
   // A notice for one message opens it, and its Archive and Mark read act as the thread's own buttons

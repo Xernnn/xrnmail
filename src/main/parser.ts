@@ -1,4 +1,4 @@
-import type { Worker } from 'node:worker_threads'
+import type { Worker, WorkerOptions } from 'node:worker_threads'
 import { attachmentsOf, parseMail, type ParsedMail, type WholeAttachment } from './parse'
 
 interface Job {
@@ -15,6 +15,11 @@ const readHere = (source: Buffer, files: boolean): Promise<unknown> => (files ? 
 /** How long a message may take to be read on the thread. A large newsletter takes a fraction of a
  *  second; past this the thread is taken to be stuck on it. */
 export const PARSE_MS = 20_000
+
+/** The memory the thread may fill, in MB: the largest message there is (64 MB) is read in half of it.
+ *  A thread with no limit that runs out takes the whole app with it, and the message is there again at
+ *  the next start; one with a limit is only stopped, which is told here as any other stop is. */
+const THREAD_MB = 512
 
 /**
  * Mail read on a thread of its own. The main process answers every request the windows make, and
@@ -33,7 +38,11 @@ export class Parser {
   /** Running out on the one it's reading. */
   private clock: NodeJS.Timeout | null = null
 
-  constructor(private readonly start: () => Worker, private readonly limit = PARSE_MS) {}
+  constructor(
+    private readonly start: (options: WorkerOptions) => Worker,
+    private readonly limit = PARSE_MS,
+    private readonly memory = THREAD_MB
+  ) {}
 
   readonly parse = (source: Buffer): Promise<ParsedMail> => this.ask(source, false) as Promise<ParsedMail>
 
@@ -108,7 +117,7 @@ export class Parser {
     if (this.worker) return this.worker
     let worker: Worker
     try {
-      worker = this.start()
+      worker = this.start({ resourceLimits: { maxOldGenerationSizeMb: this.memory } })
     } catch {
       this.failed = true
       return null
