@@ -61,6 +61,8 @@ function eachUrl(css: string, change: (whole: string, address: string) => string
 const IMPORT = /@import\b[^;]{0,4096};?/gi
 /** Rules that load a picture only when something happens: the pointer over a link, a click. */
 const ON_EVENT = /:(?:hover|active|focus)/i
+/** Ways to name a picture that aren't a plain url(): a set of them, or letters written as escapes. */
+const OTHERWISE_NAMED = /image-set\(|\\/i
 
 /** CSS from a style attribute or a <style>, without what reports an open: pictures from the known
  *  services, any picture a rule loads only once the pointer is over something, and @import. */
@@ -91,10 +93,16 @@ export function cleanCss(css: string): { css: string; removed: number } {
     }
     if (ON_EVENT.test(imports.slice(Math.max(selector, i - 2000), i))) {
       out.push(imports.slice(from, i))
-      out.push(eachUrl(imports.slice(i, nextClose), () => {
+      const rule = imports.slice(i, nextClose)
+      if (OTHERWISE_NAMED.test(rule)) {
         removed++
-        return 'none'
-      }))
+        out.push('{')
+      } else {
+        out.push(eachUrl(rule, () => {
+          removed++
+          return 'none'
+        }))
+      }
       from = nextClose
     }
     selector = nextClose + 1
