@@ -615,7 +615,8 @@ on its right-click menu. Run it again to update: the new file is renamed over th
 a running copy carries on. The launcher and Start at login run the AppImage with
 `--appimage-extract-and-run`, from an unpacked copy in `~/.cache/xrnmail`, not from a FUSE mount
 that takes the app down with it if the mount goes, and not from `/tmp`, which is memory on many
-systems. Each install removes the unpacked copies of older builds that nothing runs from.
+systems. Each install, and the app itself five minutes after it starts, removes the unpacked copies
+of older builds that nothing runs from.
 
 Installed builds turn off Electron's run-as-Node, `NODE_OPTIONS` and inspector switches, quit if
 started with a debugging port, and ignore the `XRNMAIL_*` variables the tests use, so nothing else
