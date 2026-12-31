@@ -1333,6 +1333,54 @@ test('in a narrow window a message from last year shows who wrote it, who to, an
   await expect(page.getByRole('dialog', { name: 'Message details' })).toBeVisible()
 })
 
+// The date had whatever the sender, the arrow, the Unsubscribe and the ⋮ left it, down to 34 pixels: a
+// word to a line, five lines tall, and in a narrower window it pushed the ⋮ out of the reader.
+test('the date over a message takes two lines at most, and nothing beside it leaves the reader', async () => {
+  run = await launch({ size: [1180, 700] })
+  const { app, page, gmail } = run
+  const arrived = earlier(3)
+  const leave = ['List-Unsubscribe: <mailto:leave@example.com>']
+  gmail.add(rawMail({ subject: 'Plans', from: 'Green Market <hello@example.com>', text: 'Fresh this week', headers: leave }), { arrived, flags: ['\\Seen'] })
+  gmail.add(rawMail({ subject: 'Lunch', from: 'Mai Tran <mai@example.com>', text: 'See you there.' }), { arrived, flags: ['\\Seen'] })
+  await signIn(run)
+  await page.evaluate(() => { // the page a year on, so that this is last year's mail in any month
+    const now = Date.now.bind(Date)
+    Date.now = () => now() + 366 * 86_400_000
+    return window.mail.saveProfile({ focused: false })
+  })
+  const head = page.locator('.message.open .message-head')
+  for (const subject of ['Plans', 'Lunch']) {
+    await page.locator('.threads').getByText(subject).click()
+    await expect(head.getByRole('button', { name: 'Unsubscribe' })).toHaveCount(subject === 'Plans' ? 1 : 0)
+    await expect(head.locator('.when')).toContainText(String(arrived.getFullYear()))
+    for (const width of [1050, 1100, 1180, 1280, 1400]) {
+      await app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.setSize(to, 700), width)
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+      const seen = await head.evaluate((el) => {
+        const edge = el.getBoundingClientRect()
+        const when = document.createRange()
+        when.selectNodeContents(el.querySelector('.when') as HTMLElement)
+        return {
+          lines: new Set([...when.getClientRects()].map((line) => Math.round(line.top))).size,
+          who: el.querySelector('.who')?.getBoundingClientRect().width ?? 0,
+          outside: [...el.children].filter((part) => part.getBoundingClientRect().right > edge.right + 1 || part.scrollWidth > part.clientWidth + 1).map((part) => part.className)
+        }
+      })
+      expect(seen.lines, `${subject} at ${width}: ${JSON.stringify(seen)}`).toBeLessThanOrEqual(2)
+      expect(seen.who, `${subject} at ${width}`).toBeGreaterThanOrEqual(90)
+      expect(seen.outside, `${subject} at ${width}`).toEqual([])
+      // The ⋮ keeps to the right, where its menu has room.
+      await head.getByRole('button', { name: 'Message actions' }).click()
+      const menu = head.locator('.popover')
+      await expect(menu).toBeVisible()
+      const room = await menu.evaluate((el) => el.getBoundingClientRect().left - (el.closest('.messages') as HTMLElement).getBoundingClientRect().left)
+      expect(room, `the menu, ${subject} at ${width}`).toBeGreaterThanOrEqual(0)
+      await page.keyboard.press('Escape')
+      await expect(menu).toHaveCount(0)
+    }
+  }
+})
+
 test('the details stay inside the reader on a short window, scrolling inside themselves', async () => {
   run = await launch({ size: [1180, 480] })
   const { page, gmail } = run

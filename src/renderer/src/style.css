@@ -497,7 +497,7 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .anchor { position: relative; }
 .row-snooze { position: fixed; z-index: 20; width: 0; height: 0; }
 .back { display: none; }
-.messages { flex: 1; display: flex; flex-direction: column; padding: 0 34px calc(28px + var(--details-room, 0px)); overflow-y: auto; }
+.messages { container: thread / inline-size; flex: 1; display: flex; flex-direction: column; padding: 0 34px calc(28px + var(--details-room, 0px)); overflow-y: auto; }
 .find-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; margin: 0 22px 8px 30px; padding: 0 6px 0 12px; border-radius: 8px; background: var(--field); color: var(--muted); }
 .find-bar:focus-within { background: var(--surface); box-shadow: 0 0 0 2px var(--accent); }
 .find-bar input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); font-size: 14px; }
@@ -533,9 +533,22 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .straight { flex: none; display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 7px 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 11px; font-weight: 600; }
 .when { flex: none; font-size: 13px; white-space: nowrap; }
 /* In a narrow window the date goes on two lines before who wrote gives up any more room: with last
-   year's year in it, it left them none at all. */
+   year's year in it, it left them none at all. Where two lines don't fit either, which with an
+   Unsubscribe beside it is sooner, it goes under them on a line of its own, and at last so does the
+   Unsubscribe. */
 .message.open > .message-head > .who { min-width: 140px; }
 .message.open > .message-head > .when { flex: 0 1 auto; text-align: right; white-space: normal; }
+@container thread (max-width: 525px) {
+  .message.open > .message-head:has(> .pill) { flex-wrap: wrap; }
+  .message.open > .message-head:has(> .pill) > .who { min-width: 90px; }
+  .message.open > .message-head:has(> .pill) > .when { order: 1; flex: 0 0 calc(100% - 58px); margin: -10px 0 0 58px; text-align: left; }
+}
+@container thread (max-width: 395px) {
+  .message.open > .message-head { flex-wrap: wrap; }
+  .message.open > .message-head > .who { min-width: 90px; }
+  .message.open > .message-head > .when { order: 1; flex: 0 0 calc(100% - 58px); margin: -10px 0 0 58px; text-align: left; }
+  .message.open > .message-head > .pill.soft { order: 2; margin: -4px 0 0 58px; }
+}
 /* The details under "To: me": Edison's opened header, with Gmail's facts about delivery added. */
 .popover.details-panel { width: min(560px, calc(100vw - 120px)); max-height: min(70vh, 620px); padding: 14px 16px 12px; font-weight: 400; white-space: normal; cursor: auto; }
 .details-panel:focus { outline: none; }
