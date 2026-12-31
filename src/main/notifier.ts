@@ -67,6 +67,8 @@ const CAPABILITIES_MS = 10 * 60_000
 const ASK_MS = 2_000
 /** A notice that failed this soon was never shown, so Electron's goes up in its place. */
 const FAILED_AT_ONCE_MS = 1_500
+/** A chime is 0.8 s: one sooner than this after another would play on top of it, or run on from it. */
+const CHIME_AGAIN_MS = 3_000
 /** Notices waiting on a button at once: a server that keeps them until they're dismissed would
  *  otherwise keep one waiting program for each. The oldest stops waiting. */
 const MOST_WAITING = 6
@@ -149,10 +151,16 @@ export class Notices {
     for (const each of this.waiting.splice(0)) each.stop()
   }
 
+  private rangAt = -Infinity
+
+  /** One chime for notices that come together: after a sleep each account is read at once, and tells
+   *  of its own. */
   private ring(): void {
     if (!this.deps.sound() || this.deps.platform !== 'linux') return
     void this.keepingQuiet().then((quiet) => {
-      if (quiet) return
+      const since = this.now() - this.rangAt
+      if (quiet || (since >= 0 && since < CHIME_AGAIN_MS)) return
+      this.rangAt = this.now()
       // PipeWire's player, or PulseAudio's where that's what there is.
       return this.deps.runner.run('pw-play', [this.deps.chime], 5_000).catch(() =>
         this.deps.runner.run('paplay', [this.deps.chime], 5_000))
