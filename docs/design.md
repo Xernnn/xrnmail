@@ -474,6 +474,11 @@ of as it came. One whose time was more than `BACK_TOLD_WITHIN_MS` (5 minutes) be
 finds it, because the laptop was asleep or off, and any on an account with its notices off, bring
 the thread back quietly. The phone does the same.
 
+A batch or a Summary counts only what's still unread as it lands (`toTell`): what was read on the
+phone while it waited isn't news. One that landed more than those 5 minutes before the tick, on an
+account not read through since, waits for that account's next pass (`overslept`), which knows what
+was read or archived meanwhile, and is told of in the same notice as what the pass itself finds.
+
 ## The Assistant
 
 `assistant.ts` decides Focused or Other, and finds parcels, travel, bills and events. It runs as mail is

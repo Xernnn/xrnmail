@@ -210,6 +210,55 @@ describe('a day of batches', () => {
     expect(landed).toHaveBeenCalledTimes(1)
   })
 
+  // Read on the phone while it waited, it was still counted here as new when its batch came.
+  it('tells only of what is still unread when it lands, and of nothing when none is', async () => {
+    await arrive('News', 10, 30)
+    await arrive('Offers', 10, 40)
+    gmail.change(gmail.mails.at(-1)?.uid ?? 0, ['\\Inbox'], ['\\Seen'])
+    clock = at(12)
+    await service.syncAll()
+    clock = at(13, 0, 6) + 20_000
+    await service.tick()
+    expect(landed.mock.calls).toEqual([[1]])
+    await arrive('Read', 14, 30)
+    gmail.change(gmail.mails.at(-1)?.uid ?? 0, ['\\Inbox'], ['\\Seen'])
+    clock = at(16)
+    await service.tick()
+    await service.syncAll()
+    clock = at(17, 0, 6) + 20_000
+    await service.tick()
+    expect(landed).toHaveBeenCalledTimes(1)
+    expect(service.list({ kind: 'inbox' })).toHaveLength(3)
+  })
+
+  // Waking told of the batch at once, from what the laptop knew before it slept: mail read on the
+  // phone hours ago. The pass a moment later then gave a notice of its own.
+  it('what landed while the laptop slept is told of once, with what the next pass finds', async () => {
+    await arrive('News', 10, 30)
+    await arrive('Offers', 10, 40)
+    gmail.change(gmail.mails.at(-1)?.uid ?? 0, ['\\Inbox'], ['\\Seen']) // on the phone, at 13:00
+    gmail.add(rawMail({ subject: 'While asleep' }), { arrived: new Date(at(11)) })
+    clock = at(15)
+    await service.tick()
+    expect(landed).not.toHaveBeenCalled()
+    gmail.dropNextConnection = true
+    await service.syncAll() // the network isn't back yet
+    expect(landed).not.toHaveBeenCalled()
+    await service.syncAll()
+    expect(landed.mock.calls).toEqual([[2, undefined]])
+    await later(60_000)
+    await service.syncAll()
+    expect(landed).toHaveBeenCalledTimes(1)
+  })
+
+  it('one still unread is told of all the same, also when the pass came before the tick', async () => {
+    await arrive('News', 10, 30)
+    clock = at(15)
+    await service.syncAll()
+    await service.tick()
+    expect(landed.mock.calls).toEqual([[1]])
+  })
+
   it('mail that arrived while the laptop was off is simply there', async () => {
     gmail.add(rawMail({ subject: 'Overnight' }), { arrived: new Date(at(10, 30)) })
     clock = at(8, 0, 7)
