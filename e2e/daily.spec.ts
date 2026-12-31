@@ -1362,7 +1362,13 @@ test('the details stay inside the reader on a short window, scrolling inside the
       const seen = (el.closest('.messages') as HTMLElement).getBoundingClientRect()
       return { top: box.top, bottom: box.bottom, visibleTop: seen.top, visibleBottom: Math.min(seen.bottom, window.innerHeight), scrolls: el.scrollHeight > el.clientHeight }
     })
-  await expect.poll(async () => { const at = await inside(); return at.bottom <= at.visibleBottom }).toBe(true)
+  const fits = (): Promise<void> => expect.poll(async () => { const at = await inside(); return at.bottom <= at.visibleBottom }).toBe(true)
+  await fits()
+  // The find bar takes its height from the thread, and the panel's place moves down by as much.
+  await page.keyboard.press('Control+g')
+  await expect(page.getByRole('textbox', { name: 'Find in message' })).toBeVisible()
+  await expect(panel).toBeVisible()
+  await fits()
   const at = await inside()
   expect(at.top).toBeGreaterThanOrEqual(at.visibleTop)
   if (at.scrolls) {

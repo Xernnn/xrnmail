@@ -43,7 +43,7 @@ const word = (result: string): string => WORDS[result] ?? result
 const DATE_GAP_MS = 10 * 60_000
 /** What's kept clear under the panel, inside the reader. */
 const PANEL_MARGIN = 12
-/** Less room than this under the message, and the thread scrolls to make it. */
+/** Less room than this under the message, and the thread scrolls to make it, or as much as it can. */
 const PANEL_LEAST = 240
 /** As tall as it gets, however much room there is. */
 const PANEL_MOST = 620
@@ -56,7 +56,8 @@ function fitPanel(panel: HTMLElement): void {
   const scroller = panel.closest<HTMLElement>('.messages')
   panel.style.maxHeight = ''
   const foot = (): number => Math.min(scroller?.getBoundingClientRect().bottom ?? window.innerHeight, window.innerHeight) - PANEL_MARGIN
-  const wanted = Math.min(panel.scrollHeight, PANEL_LEAST)
+  const most = foot() - PANEL_MARGIN - (scroller?.getBoundingClientRect().top ?? 0)
+  const wanted = Math.min(panel.scrollHeight, PANEL_LEAST, most)
   const short = wanted - (foot() - panel.getBoundingClientRect().top)
   if (scroller && short > 0) {
     // The panel floats over the thread, and once it's fitted it no longer reaches past its foot, so
@@ -162,20 +163,23 @@ export function Details(props: {
     box.current?.focus({ preventScroll: true })
   }, [])
 
-  // Measured again whenever what it says grows, as it does once how it was delivered has been
-  // read, and whenever the window changes.
+  // Measured again whenever what it says grows, as it does once how it was delivered has been read,
+  // and whenever the window changes or the thread's own box does: the find bar opening over it pushed
+  // the panel's foot out of sight. Its border box, as the room made at its end changes the other one.
   useLayoutEffect(() => {
     const panel = box.current
     if (!panel) return undefined
+    const thread = panel.closest<HTMLElement>('.messages')
     const fit = (): void => fitPanel(panel)
     fit()
     const growing = new ResizeObserver(fit)
     for (const part of panel.children) growing.observe(part)
+    if (thread) growing.observe(thread, { box: 'border-box' })
     window.addEventListener('resize', fit)
     return () => {
       growing.disconnect()
       window.removeEventListener('resize', fit)
-      panel.closest<HTMLElement>('.messages')?.style.removeProperty('--details-room')
+      thread?.style.removeProperty('--details-room')
     }
   }, [facts])
 
