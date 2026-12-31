@@ -2,6 +2,7 @@ import { app, clipboard, Menu, nativeImage, Notification, session, shell, Tray, 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { openLinkLabel } from '@shared/links'
 import type { AppCommand } from '@shared/types'
 import { AUTOSTART_FLAG, autostartEntry, unpackFolder } from './autostart'
 import { isSafeExternalUrl } from './safe-url'
@@ -125,7 +126,8 @@ export function setUpSpelling(): void {
   web.setSpellCheckerLanguages([...new Set(wanted.filter((language) => available.has(language)))].slice(0, 3))
 }
 
-/** The right-click menu. Links come from a stranger, so they go through the same check as a click. */
+/** The right-click menu. Links come from a stranger, so they go through the same check as a click, and
+ *  one that isn't going where it says names where it goes, as the question a click asks does. */
 export function addContextMenu(contents: WebContents): void {
   contents.on('context-menu', (_event, params) => {
     const items: MenuItemConstructorOptions[] = []
@@ -141,7 +143,7 @@ export function addContextMenu(contents: WebContents): void {
     }
     if (params.linkURL) {
       const link = params.linkURL
-      if (isSafeExternalUrl(link)) items.push({ label: 'Open Link', click: () => void shell.openExternal(link) })
+      if (isSafeExternalUrl(link)) items.push({ label: openLinkLabel(link, params.linkText), click: () => void shell.openExternal(link) })
       items.push({ label: 'Copy Link', click: () => clipboard.writeText(link) }, { type: 'separator' })
     }
     if (params.isEditable) {
