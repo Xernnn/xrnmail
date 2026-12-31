@@ -532,6 +532,10 @@ select { appearance: none; padding-right: 30px; background: var(--surface) var(-
 .who-to svg { color: var(--muted); }
 .straight { flex: none; display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 7px 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 11px; font-weight: 600; }
 .when { flex: none; font-size: 13px; white-space: nowrap; }
+/* In a narrow window the date goes on two lines before who wrote gives up any more room: with last
+   year's year in it, it left them none at all. */
+.message.open > .message-head > .who { min-width: 140px; }
+.message.open > .message-head > .when { flex: 0 1 auto; text-align: right; white-space: normal; }
 /* The details under "To: me": Edison's opened header, with Gmail's facts about delivery added. */
 .popover.details-panel { width: min(560px, calc(100vw - 120px)); max-height: min(70vh, 620px); padding: 14px 16px 12px; font-weight: 400; white-space: normal; cursor: auto; }
 .details-panel:focus { outline: none; }

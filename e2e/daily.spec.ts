@@ -1305,6 +1305,34 @@ test('the details under "To: me": who, when, where, what the receiving server fo
   expect(gmail.writes().filter((c) => !c.startsWith('SELECT') && !/\\Seen/.test(c))).toEqual([])
 })
 
+// From New Year's Day the date of yesterday's mail has its year in it, and in a narrow window that took
+// the last of the room: who wrote and who to had no width, so they couldn't be read or pressed.
+test('in a narrow window a message from last year shows who wrote it, who to, and all of its date', async () => {
+  run = await launch({ size: [1180, 480] })
+  const { page, gmail } = run
+  const arrived = earlier(3)
+  gmail.add(rawMail({ subject: 'Plans', from: 'Mai Tran <mai@example.com>', text: 'See you there.', headers: ['List-Unsubscribe: <mailto:leave@example.com>'] }), { arrived, flags: ['\\Seen'] })
+  await signIn(run)
+  await page.evaluate(() => { // the page a year on, so that this is last year's mail in any month
+    const now = Date.now.bind(Date)
+    Date.now = () => now() + 366 * 86_400_000
+  })
+  await page.locator('.threads').getByText('Plans').click()
+  const head = page.locator('.message.open .message-head')
+  await expect(head.locator('.when')).toContainText(String(arrived.getFullYear()))
+  await expect(head.getByRole('button', { name: 'Unsubscribe' })).toBeVisible()
+  // Every part of it is as wide as what's in it, or has room enough to read.
+  const room = await head.evaluate((el) => ['.who', '.who-to', '.when', '.pill'].map((part) => {
+    const at = el.querySelector(part) as HTMLElement
+    return { part, wide: at.getBoundingClientRect().width, cut: at.scrollWidth > at.clientWidth + 1, right: at.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1 }
+  }))
+  expect(room.find((at) => at.part === '.who')?.wide).toBeGreaterThanOrEqual(140)
+  expect(room.find((at) => at.part === '.when')?.cut).toBe(false)
+  expect(room.every((at) => at.right && at.wide > 0), JSON.stringify(room)).toBe(true)
+  await head.getByRole('button', { name: /^To:/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Message details' })).toBeVisible()
+})
+
 test('the details stay inside the reader on a short window, scrolling inside themselves', async () => {
   run = await launch({ size: [1180, 480] })
   const { page, gmail } = run
