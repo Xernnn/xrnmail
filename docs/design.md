@@ -1023,7 +1023,8 @@ Quiet hours (`quietHours`: `on`, `from` and `to` as `HH:MM`, `days` `every` or `
 the wall clock (`shared/quiet.ts`, the phone's `QuietHours.covers`): a night belongs to the day it
 starts on, a `to` at or before `from` ends the next day, and the same time for both is the whole
 day. Inside them a notice is shown low and without the chime, as while on the phone, without asking
-the phone; a thread back from its snooze or reminder still rings. They're each device's own, as the
+the phone; a thread back from its snooze or reminder still rings, and so does a Summary at its own
+time, but not one found late, on waking. They're each device's own, as the
 rest of the notices are.
 
 The laptop is in use while it isn't locked and was touched within the last minute (`in-use.ts`).

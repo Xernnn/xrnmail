@@ -32,7 +32,7 @@ let secrets: MemorySecrets
 let clock: number
 let changed: Mock<() => void>
 let landed: Mock<(count: number, preview?: { from: string; subject: string; account: string; thread: string }, back?: boolean) => void>
-let summarized: Mock<(count: number, senders: string[]) => void>
+let summarized: Mock<(count: number, senders: string[], late?: boolean) => void>
 let post: Mock<(url: string, init: { body: string; redirect: string }) => Promise<{ ok: boolean }>>
 let service: MailService
 /** How long the IMAP connections wait before giving up, when a test needs it short. */
@@ -706,7 +706,7 @@ describe('the Summary', () => {
     await service.tick()
     await service.syncAll()
     expect(landed).not.toHaveBeenCalled()
-    expect(summarized).toHaveBeenCalledWith(1, ['Letters'])
+    expect(summarized).toHaveBeenCalledWith(1, ['Letters'], true)
     expect(service.list({ kind: 'summary' }).map((row) => [row.subject, row.summaryAt])[0]).toEqual(['Overnight letter', at(8, 0, 8)])
   })
 

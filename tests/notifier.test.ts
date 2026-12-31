@@ -281,6 +281,29 @@ describe('new mail in the quiet hours', () => {
   })
 })
 
+// Woken at night, the laptop rang for a Summary whose time had been hours before.
+describe('a Summary in the quiet hours', () => {
+  it('rings at its own time, and is shown with no sound when it was found late', async () => {
+    const { runner, ran } = fakeRunner()
+    const { deps, notices: shown } = notices(runner, { sound: () => true, quietHours: () => true })
+    shown.summarized(4, ['Weekly Digest'], true)
+    await settle()
+    expect(ran.map(([file]) => file)).not.toContain('pw-play')
+    shown.summarized(4, ['Weekly Digest'])
+    await settle()
+    expect(ran.map(([file]) => file)).toContain('pw-play')
+    expect(deps.plainSummary.mock.calls.map((call) => call[3])).toEqual([true, false])
+  })
+
+  it('found late by day, it rings as ever', async () => {
+    const { runner, ran } = fakeRunner()
+    const { notices: shown } = notices(runner, { sound: () => true, quietHours: () => false })
+    shown.summarized(4, ['Weekly Digest'], true)
+    await settle()
+    expect(ran.map(([file]) => file)).toContain('pw-play')
+  })
+})
+
 describe('the sound', () => {
   const players = (ran: [string, string[]][]): [string, string[]][] => ran.filter(([file]) => file !== 'gdbus')
 

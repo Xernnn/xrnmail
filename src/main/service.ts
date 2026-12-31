@@ -196,7 +196,7 @@ export interface ServiceDeps {
    *  found the moment it came. [back] when a thread back from its snooze or reminder is among them. */
   landed?(count: number, preview?: Landed, back?: boolean): void
   /** A Summary landed: how many messages it brought, and who from. */
-  summarized?(count: number, senders: string[]): void
+  summarized?(count: number, senders: string[], late?: boolean): void
   /** New mail came from these senders, so their faces are worth looking up now, not when it's read. */
   noticed?(addresses: string[]): void
   post?: typeof fetch
@@ -1388,7 +1388,7 @@ export class MailService {
     summed.push(...late.summary.map((mail) => mail.name || mail.from))
     const all = fresh + late.batch.length
     if (all > 0) this.deps.landed?.(all, fresh === 1 && all === 1 ? preview : undefined)
-    if (summed.length > 0) this.deps.summarized?.(summed.length, unique(summed))
+    if (summed.length > 0) this.deps.summarized?.(summed.length, unique(summed), true)
   }
 
   /** What of the mail that landed is worth a notice: still unread, and from no one muted, on an account

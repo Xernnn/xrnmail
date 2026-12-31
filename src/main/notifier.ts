@@ -46,7 +46,7 @@ export interface NoticeDeps {
   /** Electron's notice, as there always was: for several messages, or where actions can't be had. */
   plain(count: number, preview: Preview | undefined, open: () => void, quiet: boolean): void
   /** Electron's notice for a Summary that landed. */
-  plainSummary(count: number, senders: string[], open: () => void): void
+  plainSummary(count: number, senders: string[], open: () => void, quiet: boolean): void
   /** Archive or Mark read, as the thread's own buttons do. */
   act(ref: ThreadRef, action: 'archive' | 'read'): void
   /** Electron's clipboard, for a desktop without wl-copy. */
@@ -136,9 +136,12 @@ export class Notices {
     })
   }
 
-  summarized(count: number, senders: string[]): void {
-    this.ring()
-    this.deps.plainSummary(count, senders, () => this.deps.openSummary())
+  /** A Summary comes at the time that was asked for, so it's never quiet, unless it's [late]: found
+   *  after its time, which can be any time the laptop wakes. */
+  summarized(count: number, senders: string[], late = false): void {
+    const quiet = late && this.deps.quietHours?.() === true
+    if (!quiet) this.ring()
+    this.deps.plainSummary(count, senders, () => this.deps.openSummary(), quiet)
   }
 
   /** No more waiting on buttons: the app is going. A notice still up stays, and does nothing. */

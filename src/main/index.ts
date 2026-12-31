@@ -972,7 +972,7 @@ void app.whenReady().then(() => {
     now: () => Date.now(),
     changed: tellPage,
     landed: test['XRNMAIL_DATA'] ? undefined : (count, preview, back) => notices.landed(count, preview, back),
-    summarized: test['XRNMAIL_DATA'] ? undefined : (count, senders) => notices.summarized(count, senders),
+    summarized: test['XRNMAIL_DATA'] ? undefined : (count, senders, late) => notices.summarized(count, senders, late),
     earlyWaitSeconds: test['XRNMAIL_EARLY_WAIT'] ? Number(test['XRNMAIL_EARLY_WAIT']) : undefined,
     failed: (failure) => syncLog.write(failure)
   })
