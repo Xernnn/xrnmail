@@ -37,7 +37,8 @@ filter on `bin = 0`.
 - Servers without CONDSTORE can't say what changed, so flags are read again each pass.
 - A folder whose UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ and number of messages are what the last whole
   look at it found hasn't changed, so a pass opens it and asks nothing more. Once an hour, after a
-  start, and for a longer window it's read in full anyway.
+  start, and for a longer window it's read in full anyway. A pass that passed over a message with a
+  change of its own on the way keeps the folder's old place, so the next asks for the same again.
 - Connections are `tls` or `starttls`, and STARTTLS is required rather than tried, so a server that stops
   offering it never gets the password. Plain text isn't accepted from the form. The fake servers use a
   value that only code can set.
@@ -322,7 +323,8 @@ stopping the rest.
   stutter. A message that takes over 20 seconds to read is kept as one that can't be read, as any
   other that fails is, and the thread, stuck on it, is replaced; left alone it held the account's
   pass, and so its changes, drafts and Sent copies, until the app restarted. It isn't tried again
-  on the main process, where it would hang the window too.
+  on the main process, where it would hang the window too. The thread may fill 512 MB, more than the
+  largest message needs: with no limit, one that ran out of memory ended the whole app.
 - Attachments are kept in the profile (`kept-files.ts`, `files/`, readable only by this user). Opening
   one used to sign in to the server and fetch its whole message each time, which over a far line took
   seconds. A message that comes whole gives its files up as it's stored. One cut at 4 MB, and mail from
@@ -455,10 +457,11 @@ the window. Both programs run without a shell, the words after `--`, and the bod
 escaped, since a server may read it as markup. At most six notices wait on a button; the oldest stops
 waiting, and quitting stops them all.
 
-With Sound on, each notice plays `resources/new-mail.wav` through `pw-play`, or `paplay` where that
+With Sound on, a notice plays `resources/new-mail.wav` through `pw-play`, or `paplay` where that
 fails, so it's heard with the window closed. It's two bell notes made from sine waves by
 `scripts/make-chime.mjs`, so no one else's recording is in the app, and it's unpacked from the archive
-with the icon so a player outside the app can read it. Only mail that's announced makes it: a muted
+with the icon so a player outside the app can read it. Notices within three seconds of each other
+play it once: after a sleep every account tells of its own. Only mail that's announced makes it: a muted
 sender's, an account with its notices off, and Other while only Focused is announced make none.
 Nor does any while the desktop's notification server is keeping quiet: the server is named by
 `GetServerInformation` and asked each time, `omarchy-shell notifications isDnd` for Omarchy's shell,

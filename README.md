@@ -240,7 +240,7 @@ kept on the laptop.
   leads there: pictures go through the app's own proxy, which looks a name up once and connects to
   the very address it checked, so a name that answers differently a moment later gets nowhere.
   A picture that can't be fetched is a plain block, with a count and Try again. A link that shows one
-  address and goes to another asks before it opens. See
+  address and goes to another asks before it opens, and the right-click menu names the place. See
   [docs/design.md](docs/design.md#hostile-mail).
 - **Quoted text folded away:** a reply shows what's new, with `•••` for what it quotes, and previews
   in the list do the same.
