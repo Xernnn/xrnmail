@@ -2489,6 +2489,42 @@ test('a thread deleted for good closes its window, once Undo has had its time', 
   expect(app.windows()).toHaveLength(1)
 })
 
+// The editor is as tall as its words, 160 px at least, and the space under it was nobody's: a click
+// there and "Works for me." replied, flagged and archived in the list behind.
+test('a click in the empty space under a message\'s words writes there, and none of it acts on the list', async () => {
+  run = await launch({ size: [1400, 900] })
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Stays here', text: 'Words' }), { arrived: earlier(1) })
+  await signIn(run)
+  await page.evaluate(() => window.mail.saveProfile({ focused: false }))
+  await page.locator('.threads').getByText('Stays here').click()
+  await page.getByRole('button', { name: 'Compose', exact: true }).click()
+  const words = composer(page).getByLabel('Message')
+  const under = async (): Promise<void> => {
+    const editor = (await words.boundingBox())!
+    const space = (await page.locator('.compose-scroll').boundingBox())!
+    expect(space.y + space.height).toBeGreaterThan(editor.y + editor.height + 40) // there's space under it
+    await page.mouse.click(space.x + space.width / 2, space.y + space.height - 20)
+  }
+  await under()
+  await page.keyboard.type('Works for me.')
+  await expect(words).toHaveText('Works for me.')
+  // Back from another field, it goes on at the end of what's there.
+  await composer(page).getByLabel('Subject').click()
+  await under()
+  await page.keyboard.type(' See you.')
+  await expect(words).toHaveText('Works for me. See you.')
+  // Words picked by dragging out into that space stay picked.
+  const box = (await words.boundingBox())!
+  await page.mouse.move(box.x + 19, box.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40, { steps: 5 })
+  await page.mouse.up()
+  expect(await page.evaluate(() => getSelection()?.toString().trim())).toBe('Works for me. See you.')
+  await expect(page.locator('.threads').getByText('Stays here')).toBeVisible()
+  await expect(composer(page)).toHaveCount(1)
+})
+
 test('the composer in a window of its own: the draft goes over, what is typed is kept, and it sends', async () => {
   run = await launch()
   const { page, smtp, app } = run
