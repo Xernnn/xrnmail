@@ -46,7 +46,7 @@ export interface NoticeDeps {
   /** Electron's notice, as there always was: for several messages, or where actions can't be had. */
   plain(count: number, preview: Preview | undefined, open: () => void, quiet: boolean): void
   /** Electron's notice for a Summary that landed. */
-  plainSummary(count: number, senders: string[], open: () => void): void
+  plainSummary(count: number, senders: string[], open: () => void, quiet: boolean): void
   /** Archive or Mark read, as the thread's own buttons do. */
   act(ref: ThreadRef, action: 'archive' | 'read'): void
   /** Electron's clipboard, for a desktop without wl-copy. */
@@ -67,6 +67,8 @@ const CAPABILITIES_MS = 10 * 60_000
 const ASK_MS = 2_000
 /** A notice that failed this soon was never shown, so Electron's goes up in its place. */
 const FAILED_AT_ONCE_MS = 1_500
+/** A chime is 0.8 s: one sooner than this after another would play on top of it, or run on from it. */
+const CHIME_AGAIN_MS = 3_000
 /** Notices waiting on a button at once: a server that keeps them until they're dismissed would
  *  otherwise keep one waiting program for each. The oldest stops waiting. */
 const MOST_WAITING = 6
@@ -136,9 +138,12 @@ export class Notices {
     })
   }
 
-  summarized(count: number, senders: string[]): void {
-    this.ring()
-    this.deps.plainSummary(count, senders, () => this.deps.openSummary())
+  /** A Summary comes at the time that was asked for, so it's never quiet, unless it's [late]: found
+   *  after its time, which can be any time the laptop wakes. */
+  summarized(count: number, senders: string[], late = false): void {
+    const quiet = late && this.deps.quietHours?.() === true
+    if (!quiet) this.ring()
+    this.deps.plainSummary(count, senders, () => this.deps.openSummary(), quiet)
   }
 
   /** No more waiting on buttons: the app is going. A notice still up stays, and does nothing. */
@@ -146,10 +151,16 @@ export class Notices {
     for (const each of this.waiting.splice(0)) each.stop()
   }
 
+  private rangAt = -Infinity
+
+  /** One chime for notices that come together: after a sleep each account is read at once, and tells
+   *  of its own. */
   private ring(): void {
     if (!this.deps.sound() || this.deps.platform !== 'linux') return
     void this.keepingQuiet().then((quiet) => {
-      if (quiet) return
+      const since = this.now() - this.rangAt
+      if (quiet || (since >= 0 && since < CHIME_AGAIN_MS)) return
+      this.rangAt = this.now()
       // PipeWire's player, or PulseAudio's where that's what there is.
       return this.deps.runner.run('pw-play', [this.deps.chime], 5_000).catch(() =>
         this.deps.runner.run('paplay', [this.deps.chime], 5_000))

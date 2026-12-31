@@ -71,6 +71,19 @@ export interface MailWithFiles {
   size: number
 }
 
+/** A message a delivery brought in. */
+export interface Landing {
+  account: string
+  from: string
+  name: string
+  summary: boolean
+  focused: boolean
+  /** A rule said to announce nothing of it. */
+  quiet: boolean
+  at: number
+  unread: boolean
+}
+
 /** A rule said to announce nothing of it. */
 export const RULE_QUIET = 1
 /** A rule held it for the Summary. */
@@ -1838,15 +1851,15 @@ export class Store {
     return { at: Number(at), unread: threads.size, senders }
   }
 
-  /** Who sent each message a delivery brought in (after, upto], one entry a message, whether it
-   *  came with a Summary, and whether it's in Focused. */
-  landedFrom(after: number, upto: number): { account: string; from: string; name: string; summary: boolean; focused: boolean; quiet: boolean }[] {
+  /** Who sent each message a delivery brought in (after, upto], one entry a message, when it landed,
+   *  whether it came with a Summary, whether it's in Focused, and whether it's still unread. */
+  landedFrom(after: number, upto: number): Landing[] {
     return this.all(
-      'SELECT account, from_address, from_name, summary, focus, by_rule FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0 AND screened = 0',
+      'SELECT account, from_address, from_name, release_at, summary, focus, by_rule, seen FROM messages WHERE release_at > ? AND release_at <= ? AND release_at > arrived AND in_inbox = 1 AND hidden = 0 AND screened = 0',
       after, upto
     ).map((r) => ({
       account: String(r['account']), from: String(r['from_address']), name: String(r['from_name']), summary: Number(r['summary']) > 0, focused: Number(r['focus']) > 0,
-      quiet: (Number(r['by_rule']) & RULE_QUIET) > 0
+      quiet: (Number(r['by_rule']) & RULE_QUIET) > 0, at: Number(r['release_at']), unread: Number(r['seen']) === 0
     }))
   }
 

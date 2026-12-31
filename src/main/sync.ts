@@ -211,9 +211,14 @@ async function syncBox(source: MailSource, store: Store, options: SyncOptions, b
     }
     let changed = 0
     const busy = options.busy?.(box.id)
+    let skipped = false
     if (state?.modseq && info.modseq) {
       for await (const header of source.changesSince(state.modseq)) {
-        if (!have.has(header.uid) || busy?.has(header.uid)) continue
+        if (!have.has(header.uid)) continue
+        if (busy?.has(header.uid)) {
+          skipped = true
+          continue
+        }
         const labels = source.gmail ? labelsOf(box, header.labels, true) : null
         if (store.applyChange(account, box.id, header.uid, labels, header.seen, header.flagged)) changed++
       }
@@ -225,9 +230,11 @@ async function syncBox(source: MailSource, store: Store, options: SyncOptions, b
       }
     }
     const removed = store.removeMissing(account, box.id, new Set(remoteUids), since + EDGE_MS)
-    store.saveBoxState(account, box.id, { uidValidity: info.uidValidity, modseq: info.modseq })
-    // Anything listed that didn't come is asked for again by the next pass.
-    if (added === missing.length) options.looked?.set(box.id, { ...info, days: options.backfillDays, at: options.now })
+    // What a message with a change on its way was passed over for is asked for again: undone or turned
+    // away, that change never makes the server name the message by itself.
+    store.saveBoxState(account, box.id, { uidValidity: info.uidValidity, modseq: skipped ? state?.modseq ?? null : info.modseq })
+    // So is anything listed that didn't come, by the next pass.
+    if (added === missing.length && !skipped) options.looked?.set(box.id, { ...info, days: options.backfillDays, at: options.now })
     return { added, changed, removed }
   } finally {
     source.done()

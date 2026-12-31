@@ -34,6 +34,14 @@ describe('pictures that report an open', () => {
     expect(cleanCss('@import url(https://styles.example/a.css); p{color:red}')).toEqual({ css: ' p{color:red}', removed: 1 })
   })
 
+  // Only url( was looked for, and a picture has other names.
+  it('empties such a rule when it names its picture any other way', () => {
+    for (const picture of ['image-set("https://beacon.example/a" 1x)', '-webkit-image-set("https://beacon.example/a" 1x)', 'u\\72l(https://beacon.example/a)', 'u\\72 l("https://beacon.example/a")']) {
+      expect(cleanCss(`p{color:red}a:hover{color:blue;background:${picture}}b{color:green}`), picture).toEqual({ css: 'p{color:red}a:hover{}b{color:green}', removed: 1 })
+    }
+    expect(cleanCss('a:hover{color:blue}.b{background:image-set("https://cdn.example/a.png" 1x)}').removed).toBe(0)
+  })
+
   it('reads a stranger\'s CSS in one pass, however it is written', () => {
     const started = Date.now()
     cleanCss('{'.repeat(200_000) + '}'.repeat(200_000))

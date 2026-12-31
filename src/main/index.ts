@@ -21,8 +21,10 @@ import { laptopInUse } from './in-use'
 import { Notices, systemRunner } from './notifier'
 import { Presence } from './presence'
 import { passwordStoreSwitch } from './password-store'
+import { unpackFolder } from './autostart'
 import { filesIn, letterDetail, letterDetails, Letters, letterView } from './letters'
 import { installed, launcherFolders, mailLinks, useForMailLinks, type Run } from './mail-links'
+import { removeOldCopies } from './old-copies'
 import { Parser } from './parser'
 import readMail from './parse-worker?nodeWorker'
 import { Avatars, pictureSize, sniff, webSources, type Picture, type PictureSources } from './avatars'
@@ -47,6 +49,8 @@ const TICK_MS = 3_000 // also how late a message can leave after its Undo ends
 const FOCUS_SYNC_MS = 60_000
 /** Closing shouldn't hang on a server that has stopped answering. */
 const FINISH_WAIT_MS = 8_000
+/** The copy an earlier build ran from is removed this long after a start, out of the way of it. */
+const OLD_COPIES_AFTER_MS = 5 * 60_000
 const WINDOW_KEY = 'window'
 
 // The UI tests run the unpackaged build on a throwaway profile with a fake Gmail. An installed
@@ -914,7 +918,7 @@ void app.whenReady().then(() => {
     on: () => mail?.settings().faces ?? true,
     vouched: (addresses) => store.passedDmarc(addresses)
   })
-  const parser = new Parser(() => readMail({}))
+  const parser = new Parser((options) => readMail(options))
   letters = new Letters(parser.parse, parser.files)
   const syncLog = new SyncLog(join(app.getPath('userData'), 'sync.log'))
   // A notice for one message opens it, and its Archive and Mark read act as the thread's own buttons
@@ -972,7 +976,7 @@ void app.whenReady().then(() => {
     now: () => Date.now(),
     changed: tellPage,
     landed: test['XRNMAIL_DATA'] ? undefined : (count, preview, back) => notices.landed(count, preview, back),
-    summarized: test['XRNMAIL_DATA'] ? undefined : (count, senders) => notices.summarized(count, senders),
+    summarized: test['XRNMAIL_DATA'] ? undefined : (count, senders, late) => notices.summarized(count, senders, late),
     earlyWaitSeconds: test['XRNMAIL_EARLY_WAIT'] ? Number(test['XRNMAIL_EARLY_WAIT']) : undefined,
     failed: (failure) => syncLog.write(failure)
   })
@@ -1015,6 +1019,10 @@ void app.whenReady().then(() => {
   // A VPN reconnecting, its kill switch, another Wi-Fi: the same as waking for every connection,
   // and nothing else notices until the next pass.
   const stopNetwork = watchNetwork(() => background(service.reconnect()))
+  const appImage = process.env['APPIMAGE']
+  if (app.isPackaged && appImage) {
+    setTimeout(() => background(removeOldCopies(process.execPath, appImage, unpackFolder(process.env, homedir()))), OLD_COPIES_AFTER_MS).unref()
+  }
   let finished = false
   app.on('before-quit', (event) => {
     quitting = true

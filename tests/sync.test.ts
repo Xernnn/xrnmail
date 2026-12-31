@@ -168,6 +168,21 @@ describe("a folder that hasn't changed", () => {
     expect(subjects()).toEqual(['One'])
   })
 
+  // Read on the phone while an archive here could still be undone: it was passed over, and never asked
+  // about again once the archive was undone, so it stayed unread here.
+  it('is asked again for what a message with a change on its way was passed over for', async () => {
+    const third = gmail.add(rawMail({ subject: 'Three' }))
+    await again()
+    const unread = (): number | undefined => store.list({ kind: 'inbox' }, now + 1000).find((r) => r.subject === 'Three')?.unread
+    gmail.change(third, ['\\Inbox'], ['\\Seen'])
+    expect((await again({ busy: () => new Set([third]) })).changed).toBe(0)
+    expect(unread()).toBe(1)
+    expect((await again()).changed).toBe(1)
+    expect(unread()).toBe(0)
+    await again()
+    expect(asked()).toEqual([])
+  })
+
   it('is read for a longer window, after an hour, and once the account was wiped', async () => {
     await again({ backfillDays: 90 })
     expect(subjects()).toEqual(['One', 'Two'])

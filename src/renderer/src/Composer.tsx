@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react'
 import {
   Archive, BellRing, Bold, Check, Clock, Italic, Link, List, ListOrdered, Paperclip, Quote as QuoteIcon, RemoveFormatting, SendHorizontal, Signature, Strikethrough, Trash2,
   SquareArrowOutUpRight, Underline, Upload, X
@@ -610,6 +610,16 @@ export function Composer(props: {
     document.execCommand('insertText', false, text)
   }
 
+  /** A click in the space under the words, which is the composer's and not the editor's, writes at
+   *  their end. It focused nothing before, and what was typed next were the list's shortcuts. A
+   *  selection that was dragged out into that space is left as it is. */
+  const writeAtEnd = (event: ReactMouseEvent): void => {
+    if (event.target !== event.currentTarget || !editor.current || window.getSelection()?.isCollapsed === false) return
+    editor.current.focus()
+    window.getSelection()?.selectAllChildren(editor.current)
+    window.getSelection()?.collapseToEnd()
+  }
+
   // Only a reply or forward to a thread that's in the inbox has anything to archive.
   const archivable = Boolean(draft.archivable && draft.about)
   const keySet = props.settings?.keys ?? 'edison'
@@ -663,7 +673,7 @@ export function Composer(props: {
         <span>Subject</span>
         <input aria-label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
       </label>
-      <div className="compose-scroll">
+      <div className="compose-scroll" onClick={writeAtEnd}>
         <div ref={editor} className="editor" role="textbox" aria-multiline="true" aria-label="Message" contentEditable
           suppressContentEditableWarning onInput={() => { setPicture(null); soon() }} onPaste={paste} onDrop={dropText}
           onClick={(e) => setPicture(e.target instanceof HTMLImageElement ? placed(e.target) : null)} onKeyDown={() => setPicture(null)}

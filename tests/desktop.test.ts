@@ -1,8 +1,14 @@
+import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const shown = vi.hoisted(() => [] as { title: string; body: string }[])
+const menu = vi.hoisted(() => [] as { label?: string; role?: string; type?: string; click?: () => void }[])
+const opened = vi.hoisted(() => [] as string[])
 
 vi.mock('electron', () => ({
+  Menu: { buildFromTemplate: (items: typeof menu) => (menu.splice(0, menu.length, ...items), { popup: () => undefined }) },
+  shell: { openExternal: async (url: string) => void opened.push(url) },
   Notification: class {
     static isSupported(): boolean {
       return true
@@ -15,7 +21,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-const { notify, ownCommand } = await import('@main/desktop')
+const { addContextMenu, notify, ownCommand } = await import('@main/desktop')
 
 const platform = process.platform
 const on = (name: string): void => void Object.defineProperty(process, 'platform', { value: name })
@@ -23,6 +29,30 @@ const on = (name: string): void => void Object.defineProperty(process, 'platform
 afterEach(() => {
   on(platform)
   shown.length = 0
+  menu.length = 0
+  opened.length = 0
+})
+
+describe('the right-click menu on a link in mail', () => {
+  const over = (linkURL: string, linkText: string): (string | undefined)[] => {
+    const contents = new EventEmitter()
+    addContextMenu(contents as unknown as WebContents)
+    contents.emit('context-menu', {}, { linkURL, linkText, misspelledWord: '', isEditable: false, selectionText: '', editFlags: {} })
+    return menu.map((item) => item.label)
+  }
+
+  // A click on such a link asks first; from here it opened as any other, with nothing said.
+  it('names where a link goes when its words name another place', () => {
+    expect(over('https://evil.example/login', 'https://paypal.com/login')).toEqual(['Go to evil.example', 'Copy Link'])
+    menu[0]?.click?.()
+    expect(opened).toEqual(['https://evil.example/login'])
+    expect(over('https://paypal.com@evil.example/', 'Sign in')[0]).toBe('Go to evil.example')
+  })
+
+  it('opens any other as it always did, and only copies what may not be opened', () => {
+    expect(over('https://links.shop.example/click', 'shop.example')).toEqual(['Open Link', 'Copy Link'])
+    expect(over('file:///etc/passwd', 'Open')).toEqual(['Copy Link'])
+  })
 })
 
 // Every command from the menu went to the main window: Ctrl+P in a thread's own window printed the

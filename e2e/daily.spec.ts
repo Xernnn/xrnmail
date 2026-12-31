@@ -1305,6 +1305,82 @@ test('the details under "To: me": who, when, where, what the receiving server fo
   expect(gmail.writes().filter((c) => !c.startsWith('SELECT') && !/\\Seen/.test(c))).toEqual([])
 })
 
+// From New Year's Day the date of yesterday's mail has its year in it, and in a narrow window that took
+// the last of the room: who wrote and who to had no width, so they couldn't be read or pressed.
+test('in a narrow window a message from last year shows who wrote it, who to, and all of its date', async () => {
+  run = await launch({ size: [1180, 480] })
+  const { page, gmail } = run
+  const arrived = earlier(3)
+  gmail.add(rawMail({ subject: 'Plans', from: 'Mai Tran <mai@example.com>', text: 'See you there.', headers: ['List-Unsubscribe: <mailto:leave@example.com>'] }), { arrived, flags: ['\\Seen'] })
+  await signIn(run)
+  await page.evaluate(() => { // the page a year on, so that this is last year's mail in any month
+    const now = Date.now.bind(Date)
+    Date.now = () => now() + 366 * 86_400_000
+  })
+  await page.locator('.threads').getByText('Plans').click()
+  const head = page.locator('.message.open .message-head')
+  await expect(head.locator('.when')).toContainText(String(arrived.getFullYear()))
+  await expect(head.getByRole('button', { name: 'Unsubscribe' })).toBeVisible()
+  // Every part of it is as wide as what's in it, or has room enough to read.
+  const room = await head.evaluate((el) => ['.who', '.who-to', '.when', '.pill'].map((part) => {
+    const at = el.querySelector(part) as HTMLElement
+    return { part, wide: at.getBoundingClientRect().width, cut: at.scrollWidth > at.clientWidth + 1, right: at.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1 }
+  }))
+  expect(room.find((at) => at.part === '.who')?.wide).toBeGreaterThanOrEqual(140)
+  expect(room.find((at) => at.part === '.when')?.cut).toBe(false)
+  expect(room.every((at) => at.right && at.wide > 0), JSON.stringify(room)).toBe(true)
+  await head.getByRole('button', { name: /^To:/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Message details' })).toBeVisible()
+})
+
+// The date had whatever the sender, the arrow, the Unsubscribe and the ⋮ left it, down to 34 pixels: a
+// word to a line, five lines tall, and in a narrower window it pushed the ⋮ out of the reader.
+test('the date over a message takes two lines at most, and nothing beside it leaves the reader', async () => {
+  run = await launch({ size: [1180, 700] })
+  const { app, page, gmail } = run
+  const arrived = earlier(3)
+  const leave = ['List-Unsubscribe: <mailto:leave@example.com>']
+  gmail.add(rawMail({ subject: 'Plans', from: 'Green Market <hello@example.com>', text: 'Fresh this week', headers: leave }), { arrived, flags: ['\\Seen'] })
+  gmail.add(rawMail({ subject: 'Lunch', from: 'Mai Tran <mai@example.com>', text: 'See you there.' }), { arrived, flags: ['\\Seen'] })
+  await signIn(run)
+  await page.evaluate(() => { // the page a year on, so that this is last year's mail in any month
+    const now = Date.now.bind(Date)
+    Date.now = () => now() + 366 * 86_400_000
+    return window.mail.saveProfile({ focused: false })
+  })
+  const head = page.locator('.message.open .message-head')
+  for (const subject of ['Plans', 'Lunch']) {
+    await page.locator('.threads').getByText(subject).click()
+    await expect(head.getByRole('button', { name: 'Unsubscribe' })).toHaveCount(subject === 'Plans' ? 1 : 0)
+    await expect(head.locator('.when')).toContainText(String(arrived.getFullYear()))
+    for (const width of [1050, 1100, 1180, 1280, 1400]) {
+      await app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]?.setSize(to, 700), width)
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+      const seen = await head.evaluate((el) => {
+        const edge = el.getBoundingClientRect()
+        const when = document.createRange()
+        when.selectNodeContents(el.querySelector('.when') as HTMLElement)
+        return {
+          lines: new Set([...when.getClientRects()].map((line) => Math.round(line.top))).size,
+          who: el.querySelector('.who')?.getBoundingClientRect().width ?? 0,
+          outside: [...el.children].filter((part) => part.getBoundingClientRect().right > edge.right + 1 || part.scrollWidth > part.clientWidth + 1).map((part) => part.className)
+        }
+      })
+      expect(seen.lines, `${subject} at ${width}: ${JSON.stringify(seen)}`).toBeLessThanOrEqual(2)
+      expect(seen.who, `${subject} at ${width}`).toBeGreaterThanOrEqual(90)
+      expect(seen.outside, `${subject} at ${width}`).toEqual([])
+      // The ⋮ keeps to the right, where its menu has room.
+      await head.getByRole('button', { name: 'Message actions' }).click()
+      const menu = head.locator('.popover')
+      await expect(menu).toBeVisible()
+      const room = await menu.evaluate((el) => el.getBoundingClientRect().left - (el.closest('.messages') as HTMLElement).getBoundingClientRect().left)
+      expect(room, `the menu, ${subject} at ${width}`).toBeGreaterThanOrEqual(0)
+      await page.keyboard.press('Escape')
+      await expect(menu).toHaveCount(0)
+    }
+  }
+})
+
 test('the details stay inside the reader on a short window, scrolling inside themselves', async () => {
   run = await launch({ size: [1180, 480] })
   const { page, gmail } = run
@@ -1334,7 +1410,13 @@ test('the details stay inside the reader on a short window, scrolling inside the
       const seen = (el.closest('.messages') as HTMLElement).getBoundingClientRect()
       return { top: box.top, bottom: box.bottom, visibleTop: seen.top, visibleBottom: Math.min(seen.bottom, window.innerHeight), scrolls: el.scrollHeight > el.clientHeight }
     })
-  await expect.poll(async () => { const at = await inside(); return at.bottom <= at.visibleBottom }).toBe(true)
+  const fits = (): Promise<void> => expect.poll(async () => { const at = await inside(); return at.bottom <= at.visibleBottom }).toBe(true)
+  await fits()
+  // The find bar takes its height from the thread, and the panel's place moves down by as much.
+  await page.keyboard.press('Control+g')
+  await expect(page.getByRole('textbox', { name: 'Find in message' })).toBeVisible()
+  await expect(panel).toBeVisible()
+  await fits()
   const at = await inside()
   expect(at.top).toBeGreaterThanOrEqual(at.visibleTop)
   if (at.scrolls) {
@@ -2459,6 +2541,42 @@ test('a thread deleted for good closes its window, once Undo has had its time', 
   expect(app.windows()).toHaveLength(2)
   await closed
   expect(app.windows()).toHaveLength(1)
+})
+
+// The editor is as tall as its words, 160 px at least, and the space under it was nobody's: a click
+// there and "Works for me." replied, flagged and archived in the list behind.
+test('a click in the empty space under a message\'s words writes there, and none of it acts on the list', async () => {
+  run = await launch({ size: [1400, 900] })
+  const { page, gmail } = run
+  gmail.add(rawMail({ subject: 'Stays here', text: 'Words' }), { arrived: earlier(1) })
+  await signIn(run)
+  await page.evaluate(() => window.mail.saveProfile({ focused: false }))
+  await page.locator('.threads').getByText('Stays here').click()
+  await page.getByRole('button', { name: 'Compose', exact: true }).click()
+  const words = composer(page).getByLabel('Message')
+  const under = async (): Promise<void> => {
+    const editor = (await words.boundingBox())!
+    const space = (await page.locator('.compose-scroll').boundingBox())!
+    expect(space.y + space.height).toBeGreaterThan(editor.y + editor.height + 40) // there's space under it
+    await page.mouse.click(space.x + space.width / 2, space.y + space.height - 20)
+  }
+  await under()
+  await page.keyboard.type('Works for me.')
+  await expect(words).toHaveText('Works for me.')
+  // Back from another field, it goes on at the end of what's there.
+  await composer(page).getByLabel('Subject').click()
+  await under()
+  await page.keyboard.type(' See you.')
+  await expect(words).toHaveText('Works for me. See you.')
+  // Words picked by dragging out into that space stay picked.
+  const box = (await words.boundingBox())!
+  await page.mouse.move(box.x + 19, box.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40, { steps: 5 })
+  await page.mouse.up()
+  expect(await page.evaluate(() => getSelection()?.toString().trim())).toBe('Works for me. See you.')
+  await expect(page.locator('.threads').getByText('Stays here')).toBeVisible()
+  await expect(composer(page)).toHaveCount(1)
 })
 
 test('the composer in a window of its own: the draft goes over, what is typed is kept, and it sends', async () => {

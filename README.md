@@ -240,7 +240,7 @@ kept on the laptop.
   leads there: pictures go through the app's own proxy, which looks a name up once and connects to
   the very address it checked, so a name that answers differently a moment later gets nowhere.
   A picture that can't be fetched is a plain block, with a count and Try again. A link that shows one
-  address and goes to another asks before it opens. See
+  address and goes to another asks before it opens, and the right-click menu names the place. See
   [docs/design.md](docs/design.md#hostile-mail).
 - **Quoted text folded away:** a reply shows what's new, with `•••` for what it quotes, and previews
   in the list do the same.
@@ -615,7 +615,8 @@ on its right-click menu. Run it again to update: the new file is renamed over th
 a running copy carries on. The launcher and Start at login run the AppImage with
 `--appimage-extract-and-run`, from an unpacked copy in `~/.cache/xrnmail`, not from a FUSE mount
 that takes the app down with it if the mount goes, and not from `/tmp`, which is memory on many
-systems. Each install removes the unpacked copies of older builds that nothing runs from.
+systems. Each install, and the app itself five minutes after it starts, removes the unpacked copies
+of older builds that nothing runs from.
 
 Installed builds turn off Electron's run-as-Node, `NODE_OPTIONS` and inspector switches, quit if
 started with a debugging port, and ignore the `XRNMAIL_*` variables the tests use, so nothing else

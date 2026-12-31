@@ -52,3 +52,9 @@ export function oddLink(href: string, words: string): OddLink | null {
   if (!shown || organization(shown) === organization(host)) return null
   return { host, shown: said.toLowerCase() }
 }
+
+/** What the right-click menu calls opening a link: where it really goes, when that isn't where it says. */
+export function openLinkLabel(href: string, words: string): string {
+  const odd = oddLink(href, words)
+  return odd ? `Go to ${odd.host}` : 'Open Link'
+}

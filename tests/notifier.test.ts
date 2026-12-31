@@ -281,6 +281,29 @@ describe('new mail in the quiet hours', () => {
   })
 })
 
+// Woken at night, the laptop rang for a Summary whose time had been hours before.
+describe('a Summary in the quiet hours', () => {
+  it('rings at its own time, and is shown with no sound when it was found late', async () => {
+    const { runner, ran } = fakeRunner()
+    const { deps, notices: shown } = notices(runner, { sound: () => true, quietHours: () => true })
+    shown.summarized(4, ['Weekly Digest'], true)
+    await settle()
+    expect(ran.map(([file]) => file)).not.toContain('pw-play')
+    shown.summarized(4, ['Weekly Digest'])
+    await settle()
+    expect(ran.map(([file]) => file)).toContain('pw-play')
+    expect(deps.plainSummary.mock.calls.map((call) => call[3])).toEqual([true, false])
+  })
+
+  it('found late by day, it rings as ever', async () => {
+    const { runner, ran } = fakeRunner()
+    const { notices: shown } = notices(runner, { sound: () => true, quietHours: () => false })
+    shown.summarized(4, ['Weekly Digest'], true)
+    await settle()
+    expect(ran.map(([file]) => file)).toContain('pw-play')
+  })
+})
+
 describe('the sound', () => {
   const players = (ran: [string, string[]][]): [string, string[]][] => ran.filter(([file]) => file !== 'gdbus')
 
@@ -294,18 +317,36 @@ describe('the sound', () => {
     expect(players(ran)).toEqual([])
   })
 
-  it('plays once for each notice, through PipeWire, or PulseAudio where that fails', async () => {
+  it('plays through PipeWire, or PulseAudio where that fails', async () => {
     const { runner, ran } = fakeRunner(async (file) => {
       if (file === 'pw-play') throw new Error('spawn pw-play ENOENT')
       return CAPABILITIES
     })
     const { deps, notices: shown } = notices(runner, { sound: () => true })
     shown.landed(1, preview)
+    await settle()
+    const chime = [deps.icon.replace('icon.png', 'new-mail.wav')]
+    expect(players(ran)).toEqual([['pw-play', chime], ['paplay', chime]])
+  })
+
+  // Waking with three accounts played three chimes on top of each other.
+  it('plays once for notices that come together, and again for the next', async () => {
+    let now = 1_000_000
+    const { runner, ran } = fakeRunner()
+    const { deps, notices: shown } = notices(runner, { sound: () => true, now: () => now })
+    const played = (): number => players(ran).filter(([file]) => file === 'pw-play').length
+    shown.landed(1, preview)
+    now += 700
     shown.landed(5)
     shown.summarized(2, ['Weekly Digest'])
     await settle()
-    const chime = [deps.icon.replace('icon.png', 'new-mail.wav')]
-    expect(players(ran)).toEqual([['pw-play', chime], ['pw-play', chime], ['pw-play', chime], ['paplay', chime], ['paplay', chime], ['paplay', chime]])
+    expect(played()).toBe(1)
+    expect(deps.plain).toHaveBeenCalledTimes(1)
+    expect(deps.plainSummary).toHaveBeenCalledTimes(1)
+    now += 3_000
+    shown.landed(5)
+    await settle()
+    expect(played()).toBe(2)
   })
 
   // The chime went through pw-play whatever the notification server was doing: with the desktop's

@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads'
+import { Worker, type WorkerOptions } from 'node:worker_threads'
 import { describe, expect, it } from 'vitest'
 import { parseMail } from '@main/parse'
 import { Parser } from '@main/parser'
@@ -36,6 +36,18 @@ const slow = (ms: number): Worker => new Worker(
    })
    parentPort.postMessage({ ready: true })`,
   { eval: true }
+)
+
+/** A thread that fills 200 MB over the first message it's given, and then answers it. */
+const filling = (options: WorkerOptions): Worker => new Worker(
+  `const { parentPort } = require('node:worker_threads')
+   parentPort.on('message', (job) => {
+     const kept = []
+     if (Buffer.from(job.source).includes('fill the thread')) for (let n = 0; n < 200; n++) kept.push(Array.from({ length: 131072 }, (_, i) => n + i + 0.5))
+     parentPort.postMessage({ id: job.id, answer: { subject: 'From the thread' + (kept.length ? ', filled' : '') } })
+   })
+   parentPort.postMessage({ ready: true })`,
+  { ...options, eval: true }
 )
 
 describe('reading mail off the main process', () => {
@@ -76,6 +88,15 @@ describe('reading mail off the main process', () => {
       ['From the thread', 'unread', 'From the thread', 'unread', 'From the thread']
     )
     expect(started).toBe(3)
+    await parser.close()
+  })
+
+  // With no limit of its own, a thread that ran out of memory ended the whole app.
+  it('stops the thread at a message that fills the memory it may have, and reads the rest on a new one', async () => {
+    const parser = new Parser((options) => filling(options), undefined, 48)
+    const full = Buffer.from('Subject: fill the thread\r\n\r\nHi')
+    const read = await Promise.allSettled([parser.parse(full), parser.parse(RAW)])
+    expect(read.map((one) => (one.status === 'fulfilled' ? one.value.subject : 'unread'))).toEqual(['unread', 'From the thread'])
     await parser.close()
   })
 

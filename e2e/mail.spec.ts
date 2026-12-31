@@ -425,6 +425,55 @@ test('a hostile email can do nothing', async () => {
   web.close()
 })
 
+// Once pictures are shown the policy lets any picture through, so whatever can name one past the check
+// for open pixels has to be gone by then: a second address, a film's poster, a button's picture.
+test('showing the pictures fetches the ones a message shows, and nothing hidden beside them', async () => {
+  const hits: string[] = []
+  const web: Server = createServer((request, response) => {
+    hits.push(`${request.method} ${request.url}`)
+    response.writeHead(200, { 'Content-Type': 'image/png' })
+    response.end(Buffer.from(PIXEL.split(',')[1] ?? '', 'base64'))
+  })
+  await new Promise<void>((resolve) => web.listen(0, '127.0.0.1', resolve))
+  const address = web.address()
+  const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
+  try {
+    run = await launch()
+    const { page, gmail } = run
+    const html = `<link rel="stylesheet" href="${base}/link.css"><link rel="icon" href="${base}/icon.png"><p>Spring is here.</p>
+      <img id="shown" src="${base}/shown.png" srcset="${base}/srcset.png 1x, ${base}/srcset-2.png 2x" width="60" height="60">
+      <picture><source srcset="${base}/source.png"><img src="${base}/picture.png" width="60" height="60"></picture>
+      <img src="${base}/tiny.png" width="1" height="1"><img src="${base}/hidden.png" style="display:none">
+      <video poster="${base}/poster.png" src="${base}/film.mp4" autoplay></video><audio src="${base}/sound.mp3" autoplay></audio>
+      <input type="image" src="${base}/input.png"><embed src="${base}/embed.png">
+      <template><img src="${base}/template.png"></template><math><mtext><img src="${base}/math.png" width="60"></mtext></math>
+      <style>@import url(${base}/import.css); @font-face { font-family: X; src: url(${base}/font.woff) } p { font-family: X } p:hover { background: url(${base}/hover.png) }</style>
+      <p><a id="go" href="https://shop.example/" ping="${base}/ping" target="_blank">Shop</a></p>`
+    gmail.add(rawMail({ subject: 'Spring', from: 'Mai Tran <mai@example.com>', html }), { arrived: earlier(3) })
+    await signIn(run)
+    await page.locator('.threads').getByText('Spring', { exact: true }).click()
+    const frame = page.frameLocator('iframe.body-frame')
+    await frame.getByText('Spring is here.').hover()
+    await pause(400)
+    expect(hits).toEqual([])
+    // The main process refuses the network too, so the frame's own policy could go without a request to show for it.
+    const policy = (): Promise<string | undefined> => page.locator('iframe.body-frame').evaluate((shown) =>
+      (shown as HTMLIFrameElement).contentDocument?.querySelector<HTMLMetaElement>('head > meta[http-equiv="Content-Security-Policy"]')?.content)
+    expect(await policy()).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:")
+    await page.getByRole('button', { name: 'Show images' }).click()
+    await expect.poll(() => hits).toContain('GET /shown.png')
+    expect(await policy()).toBe("default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; font-src data:")
+    await frame.getByText('Spring is here.').hover()
+    await frame.locator('#go').click()
+    await expect.poll(run.opened).toEqual(['https://shop.example/'])
+    await pause(500)
+    expect([...new Set(hits)].sort()).toEqual(['GET /picture.png', 'GET /shown.png'])
+    await expect(frame.locator('[srcset], [ping], [target], [poster]')).toHaveCount(0)
+  } finally {
+    web.close()
+  }
+})
+
 // The main process took no link over 8192 characters, and the refusal went unseen: some tracking
 // and sign-in links are longer, and clicking one did nothing at all.
 test('a very long link opens like any other', async () => {

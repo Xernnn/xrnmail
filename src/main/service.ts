@@ -33,7 +33,7 @@ import { describeSendFailure, NeverLeft, Unmade, type MailSender } from './sende
 import { OldMail, SEARCH_SETTLE_MS } from './server-search'
 import { cleanSecret, threadOf, TooBig, type MailSource, type MailWatcher, type RemoteMail } from './source'
 import type { Failure } from './sync-log'
-import type { DraftCopy, DraftLink, KeptReminder, Located, MessageDetail, PendingAction, Store, StoredMail, MailWithFiles } from './store'
+import type { DraftCopy, DraftLink, KeptReminder, Landing, Located, MessageDetail, PendingAction, Store, StoredMail, MailWithFiles } from './store'
 import { syncAccount, type Looked, type Ruled } from './sync'
 import { heldAsNew, inInbox, namesSender, screening, wasSent } from './screener'
 import { Refused, type MailWriter, type Moved } from './writer'
@@ -196,7 +196,7 @@ export interface ServiceDeps {
    *  found the moment it came. [back] when a thread back from its snooze or reminder is among them. */
   landed?(count: number, preview?: Landed, back?: boolean): void
   /** A Summary landed: how many messages it brought, and who from. */
-  summarized?(count: number, senders: string[]): void
+  summarized?(count: number, senders: string[], late?: boolean): void
   /** New mail came from these senders, so their faces are worth looking up now, not when it's read. */
   noticed?(addresses: string[]): void
   post?: typeof fetch
@@ -509,6 +509,10 @@ interface Watch {
 export class MailService {
   private status = new Map<string, AccountStatus>()
   private lastTick: number
+  /** What landed while the laptop was asleep, (after, upto], for each account that hasn't been read
+   *  through since: its next pass tells of what's still unread then, and not the tick, which knows
+   *  only what was so before. */
+  private readonly overslept = new Map<string, { after: number; upto: number }>()
   private earlyStarted: number | null = null
   private lastHeld: number | null = null
   /** One thing at a time per account: a sync reading Gmail while a change is on its way could put
@@ -1024,6 +1028,7 @@ export class MailService {
     this.tokens.delete(email)
     this.notes.delete(email)
     this.looked.delete(email)
+    this.overslept.delete(email)
     this.store.wipeAccount(email)
     for (const draft of this.store.forgetAccount(email)) {
       this.deps.files.clear(draft)
@@ -1276,6 +1281,7 @@ export class MailService {
     const looked = this.looked.get(email) ?? new Map<string, Looked>()
     this.looked.set(email, looked)
     let source: MailSource | null = null
+    let through = false
     const started = performance.now()
     try {
       source = this.deps.openSource(config, await this.login(email))
@@ -1323,7 +1329,10 @@ export class MailService {
           const seen = left?.seen ?? mail.seen
           // Mail that waited and has landed since the last tick is the next tick's to tell of. Mail that
           // never waited is no tick's, however lately it came.
-          const mine = mail.releaseAt <= mail.arrived || mail.releaseAt <= this.lastTick
+          // Nor is what landed while the laptop slept, which the end of this pass tells of together.
+          const slept = this.overslept.get(email)
+          const together = slept !== undefined && mail.releaseAt > slept.after && mail.releaseAt <= slept.upto
+          const mine = mail.releaseAt <= mail.arrived || (mail.releaseAt <= this.lastTick && !together)
           if (!isVip(mail.from.address, current.muted) && this.worthTelling(labels, mail.from.address, seen, email, mail.focused) && mine) {
             if (mail.summary) summed.push(mail.from.name || mail.from.address)
             else {
@@ -1336,6 +1345,7 @@ export class MailService {
       })
       await this.readDrafts(email, source, this.deps.now() - settings.backfillDays * DAY_MS, removed)
       status.syncedAt = this.deps.now()
+      through = true
       status.error = null
       this.stopRetrying(email)
       // Let in again after Gmail wanted a sign-in on its website: the watch starts again too.
@@ -1372,8 +1382,23 @@ export class MailService {
     const unwanted = this.store.locate(blocked).map((row) => this.store.visibleState(row.id)).filter((s) => s !== null)
     if (unwanted.length > 0) this.change(email, unwanted, { kind: 'trash' }, this.nextGroup(), 0)
     if (senders.length > 0) this.deps.noticed?.(unique(senders.map((a) => a.toLowerCase())))
-    if (fresh > 0) this.deps.landed?.(fresh, fresh === 1 ? preview : undefined)
-    if (summed.length > 0) this.deps.summarized?.(summed.length, unique(summed))
+    const slept = through ? this.overslept.get(email) : undefined
+    if (slept) this.overslept.delete(email)
+    const late = slept ? this.toTell(this.store.landedFrom(slept.after, slept.upto).filter((mail) => mail.account === email)) : { batch: [], summary: [] }
+    summed.push(...late.summary.map((mail) => mail.name || mail.from))
+    const all = fresh + late.batch.length
+    if (all > 0) this.deps.landed?.(all, fresh === 1 && all === 1 ? preview : undefined)
+    if (summed.length > 0) this.deps.summarized?.(summed.length, unique(summed), true)
+  }
+
+  /** What of the mail that landed is worth a notice: still unread, and from no one muted, on an account
+   *  whose notices are on. A muted sender's mail lands like any other, and only goes unannounced. */
+  private toTell(landed: Landing[]): { batch: Landing[]; summary: Landing[] } {
+    const settings = this.settings()
+    const quiet = this.quietOther(settings)
+    const told = landed.filter((mail) =>
+      mail.unread && !mail.quiet && !isVip(mail.from, settings.muted) && settings.identities[mail.account]?.notify !== false)
+    return { batch: told.filter((mail) => !mail.summary && (mail.focused || !quiet)), summary: told.filter((mail) => mail.summary) }
   }
 
   /** The rules that are on, in their order: read again only once they change. */
@@ -1527,27 +1552,26 @@ export class MailService {
   async tick(): Promise<void> {
     const now = this.deps.now()
     const landed = this.store.landedFrom(this.lastTick, now)
-    const senders = landed.filter((mail) => !mail.summary)
-    const summed = landed.filter((mail) => mail.summary)
-    const batch = senders.length
+    const batch = landed.filter((mail) => !mail.summary).length
+    // Landed while the laptop slept, and its account not read through since: it may have been read or
+    // archived on the phone by now, which the pass that waking starts will find.
+    const slept = (mail: Landing): boolean => now - mail.at >= BACK_TOLD_WITHIN_MS && (this.statusOf(mail.account).syncedAt ?? 0) <= mail.at
+    for (const account of unique(landed.filter(slept).map((mail) => mail.account))) {
+      this.overslept.set(account, { after: this.overslept.get(account)?.after ?? this.lastTick, upto: now - BACK_TOLD_WITHIN_MS })
+    }
     // Back as a snooze comes back, and told of the same way.
     const reminded = this.store.settleReminders(now, (email) => this.ownAddresses(email))
     if (reminded.length > 0) this.sharing.changedHere()
     const woken = this.store.wokenBetween(this.lastTick, now)
     this.lastTick = now
     if (landed.length + woken.length + reminded.length > 0) {
-      // A muted sender's mail lands like any other, and only goes unannounced.
-      const settings = this.settings()
-      const { muted } = settings
-      const quiet = this.quietOther(settings)
-      // An account whose notices are off tells nothing of what lands for it either.
-      const silent = new Set(this.emails().filter((email) => settings.identities[email]?.notify === false))
-      const told = (mail: (typeof landed)[number]): boolean => !mail.quiet && !isVip(mail.from, muted) && !silent.has(mail.account)
+      const { identities } = this.settings()
+      const tell = this.toTell(landed.filter((mail) => !slept(mail)))
       // A snooze or reminder whose time was more than BACK_TOLD_WITHIN_MS ago (the laptop was asleep
       // or off then) brings its thread back to the inbox without a notice: it isn't news by now.
       const recent = (back: { until: number }): boolean => now - back.until <= BACK_TOLD_WITHIN_MS
-      const back = [...woken, ...reminded].filter((ref) => recent(ref) && !silent.has(ref.account))
-      const loud = senders.filter((mail) => told(mail) && (mail.focused || !quiet)).length + back.length
+      const back = [...woken, ...reminded].filter((ref) => recent(ref) && identities[ref.account]?.notify !== false)
+      const loud = tell.batch.length + back.length
       // One thread back from its snooze or its reminder, and nothing else: its notice names it, as one
       // new message's does, and opens it. No new mail came, so "1 new message" would be a notice
       // about nothing.
@@ -1556,7 +1580,7 @@ export class MailService {
       else if (back.length > 0) this.deps.landed?.(loud, undefined, true)
       else if (loud > 0) this.deps.landed?.(loud)
       // A Summary is announced as one, apart from the batch.
-      const summary = summed.filter(told)
+      const { summary } = tell
       if (summary.length > 0) this.deps.summarized?.(summary.length, unique(summary.map((mail) => mail.name || mail.from)))
       this.deps.changed()
     }
